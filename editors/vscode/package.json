@@ -5,6 +5,7 @@
   "version": "0.1.0",
   "publisher": "heme-local",
   "private": true,
+  "license": "(MIT OR Apache-2.0)",
   "repository": {
     "type": "git",
     "url": "https://github.com/Ameyanagi/heme-law-lsp.git",

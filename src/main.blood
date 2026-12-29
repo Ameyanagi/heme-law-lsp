@@ -104,6 +104,7 @@ priv fn hover(mut library: Library, ctx: heme.Context, pos: heme.Position) -> he
 
 priv fn server() -> heme.Server<Library> {
     let handlers = heme.Handlers<Library> {
+        server_info: .Some(heme.ServerInfo { name: "Heme Law" })
         analyze: .Some(analyze)
         removed: .Some(removed)
         definition: .Some(definition)

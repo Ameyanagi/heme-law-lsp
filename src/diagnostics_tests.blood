@@ -44,3 +44,16 @@ test "Opening an excerpt with only references leaves peer diagnostics unchanged"
     assert locations_in(s.handle(query("references", 1, 0))?)?.len() == 2
     assert s.handle(CLOSE)?.len() == 1
 }
+
+test "duplicate article diagnostics link to the first matching heading in the same part" {
+    let s = server()
+    let _ = s.handle(INIT.replace("{}", r#"{"textDocument":{"publishDiagnostics":{"relatedInformation":true}}}"#))?
+    let _ = s.handle(READY)?
+    let opened_draft = s.handle(opened("a", "jplaw", "第一条　主文。\n附則\n第一条　最初。\n第１条　重複。"))?
+    let findings = warnings_in(opened_draft, "a")?
+    assert findings.len() == 1 && findings[0].range.start.line == 3
+    assert findings[0].related_information.len() == 1
+    let prior = findings[0].related_information[0].location
+    assert prior.uri == "file:///a"
+    assert prior.range.start.line == 2 && prior.range.end.character == 3
+}

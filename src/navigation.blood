@@ -55,8 +55,7 @@ priv fn list_predecessor(outline: Outline, doc: heme.Document, point: heme.Posit
 priv fn prefix_at(doc: heme.Document, pos: heme.Position, local: Outline) -> Option<Prefix> {
     if doc.language_id() != "jplaw" && doc.language_id() != "uslaw" { return .None }
     let line = doc.line(pos.line)?
-    let base = doc.offset_at(heme.Position { line: pos.line, character: 0 })?
-    let cursor = doc.offset_at(pos)? - base
+    let cursor = doc.line_prefix(pos)?.len()
     let jp = doc.language_id() == "jplaw"
     let marker = if jp { "第" } else { "§" }
     let .Ok(start) = try line[..cursor].rfind(marker) else { return .None }

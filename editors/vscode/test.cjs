@@ -148,6 +148,10 @@ exports.run = async function () {
   const warning = await diagnostics(jp, 'duplicate-heading')
   assert.equal(warning.severity, vscode.DiagnosticSeverity.Warning)
   assert.equal(jp.getText(warning.range), '第１２条の２')
+  assert.equal(warning.relatedInformation?.length, 1)
+  const earlier = warning.relatedInformation[0].location
+  assert.equal(earlier.uri.toString(), jp.uri.toString())
+  assert.equal(jp.getText(earlier.range), '第十二条の二')
   await replace(jp, '第１２条の２　重複。', '第十三条　追加。')
   await diagnostics(jp)
   await outline(jp, ['第一条', '第十二条の二', '第十三条'])

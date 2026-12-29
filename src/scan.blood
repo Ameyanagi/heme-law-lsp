@@ -60,6 +60,7 @@ priv struct Entry {
 }
 
 priv struct Outline {
+    uri: str
     scope: str = ""
     entries: Vec<Entry> = []
     headings: Vec<u64> = []
@@ -152,7 +153,7 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
 }
 
 priv fn scan(doc: heme.Document) -> Outline {
-    let outline = Outline {}
+    let outline = Outline { uri: doc.uri().to_owned() }
     if doc.language_id() != "jplaw" && doc.language_id() != "uslaw" { return outline }
     let first = true
     for number in 0..doc.line_count() {
@@ -186,7 +187,7 @@ priv fn entry_at(outline: Outline, pos: heme.Position) -> Option<view Entry> fro
 
 priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {
     let problems: Vec<heme.Diagnostic> = []
-    let first = Map.new<str, u64>()
+    let first = Map.new<str, heme.Range>()
     let part = Part.Main
     for i in outline.headings {
         let e = outline.entries[i]
@@ -194,13 +195,18 @@ priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {
             first.clear()
             part = e.part
         }
-        if first.get_view(e.key) is .Some(line) {
+        if first.get_view(e.key) is .Some(original) {
+            let line = original.start.line + 1
             problems.push(heme.Diagnostic {
                 range: e.range, severity: .Warning, source: .Some("lawls"), code: .Some("duplicate-heading")
                 message: "Duplicate heading. The same number appears on line $line."
+                related_information: [heme.RelatedInformation {
+                    location: heme.Location { uri: outline.uri.clone(), range: original }
+                    message: "First heading in this part"
+                }]
             })
         } else {
-            first.insert(e.key.clone(), e.range.start.line + 1)
+            first.insert(e.key.clone(), e.range)
         }
     }
     problems

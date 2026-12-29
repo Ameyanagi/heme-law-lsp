@@ -157,25 +157,24 @@ scripts/test-vscode.sh dist/heme-law-linux-x64.vsix
 
 The editor tests use a temporary VS Code profile and disposable copies of
 the samples. They require GNU `timeout`, `xvfb-run` with `xauth` on headless
-Linux and `unzip` for the VSIX test. Set `VSCODE_BIN` to a local Code
-executable if `code` is absent from PATH. The VSIX test puts the unpacked
-extension in the disposable profile's extensions directory, checks the
+Linux and the VS Code CLI for the VSIX test. Set `VSCODE_BIN` to a local Code
+executable or its `bin/code` launcher if `code` is absent from PATH. The test
+installs the VSIX in the disposable profile with the CLI, checks the
 executable against the build and runs it as an installed extension.
 A separate test driver with just a manifest gets the development path. Both runs
 verify automatic activation on a draft and check that the workspace
 remains in Restricted Mode.
 
-### Heme feedback
+### Using Heme
 
 Heme applies incremental changes in order and negotiates UTF-8, UTF-16 or
 UTF-32 positions. The service rebuilds the changed document's index and
 only refreshes peers when its set of shared headings changes. The removal
 callback clears stale conflicts on close or loss of synchronization.
-Three framework additions would simplify this server.
+Duplicate warnings link to the first heading in the same part of the
+document. The completion provider borrows the line prefix from Heme to
+find the cursor's byte position without splitting a Unicode character.
 
-- Expose the edited line spans alongside the committed snapshot to reuse
-  unaffected entries in long drafts.
-- Let diagnostics attach related locations so duplicate numbers can link
-  directly to the first heading.
-- Offer a line-prefix view at a position for completion providers that
-  need UTF-8 bytes before the cursor.
+## License
+
+You may use the original code under either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option. The SPDX expression is `MIT OR Apache-2.0`. Third-party components retain their own licenses. See [third-party notices](THIRD-PARTY-NOTICES.md).

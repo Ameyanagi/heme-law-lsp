@@ -9,12 +9,27 @@ export MESA_SHADER_CACHE_DISABLE=true
 export LAWLS_TEST_FILES="$profile/samples"
 cp -R samples "$LAWLS_TEST_FILES"
 cp samples/chart.jplaw "$LAWLS_TEST_FILES/notes.txt"
+# A terminal launched by VS Code inherits CLI hooks. Keep this test in its
+# own profile, and run the Electron executable so Xvfb lives until exit.
+unset ELECTRON_RUN_AS_NODE VSCODE_IPC_HOOK_CLI VSCODE_PORTABLE
+if ! editor=$(command -v -- "${VSCODE_BIN:-code}"); then
+  echo "VS Code not found. Set VSCODE_BIN to the Linux executable or its bin/code launcher." >&2
+  exit 1
+fi
+editor=$(readlink -f -- "$editor")
+if [[ "$editor" == */bin/code && -x "${editor%/bin/code}/code" ]]; then
+  editor="${editor%/bin/code}/code"
+fi
+mkdir -p "$profile/user/User"
+cat >"$profile/user/User/settings.json" <<'JSON'
+{"chat.disableAIFeatures":true,"extensions.autoUpdate":false,"update.mode":"none","telemetry.telemetryLevel":"off"}
+JSON
 extension="$PWD/editors/vscode"
 driver="$extension"
 export LAWLS_FIRST_LANGUAGE=uslaw
 if [[ -n "${1:-}" ]]; then
-  # Only the test driver is a development extension. Place the unpacked
-  # VSIX in this profile's extension directory to exercise trust checks.
+  # Only the test driver is a development extension. Install the actual
+  # VSIX separately so Restricted Mode remains enabled for the server.
   export LAWLS_FIRST_LANGUAGE=jplaw
   driver="$profile/driver"
   mkdir -p "$driver" "$profile/extensions"
@@ -26,9 +41,14 @@ if [[ -n "${1:-}" ]]; then
   "engines": { "vscode": "^1.91.0" }
 }
 EOF
-  unzip -q "$1" -d "$profile/unpacked"
-  extension="$profile/extensions/heme-local.heme-law"
-  mv "$profile/unpacked/extension" "$extension"
+  cli=$editor
+  if [[ -x "$(dirname "$editor")/bin/code" ]]; then cli="$(dirname "$editor")/bin/code"; fi
+  timeout 60s "${VSCODE_CLI:-$cli}" --user-data-dir="$profile/user" --extensions-dir="$profile/extensions" \
+    --disable-telemetry --install-extension "$(readlink -f -- "$1")" </dev/null
+  installed=("$profile"/extensions/heme-local.heme-law-*)
+  test "${#installed[@]}" -eq 1
+  extension="${installed[0]}"
+  grep -Fq 'MIT OR Apache-2.0' "$extension/LICENSE.txt"
   test -x "$extension/bin/heme-law-lsp"
   cmp heme-law-lsp "$extension/bin/heme-law-lsp"
 fi
@@ -37,13 +57,16 @@ display=()
 if [[ -z "${DISPLAY:-}" && "$OSTYPE" == linux* ]]; then
   display=(xvfb-run -a)
 fi
-if ! timeout 90s "${display[@]}" "${VSCODE_BIN:-code}" \
+if ! timeout 90s "${display[@]}" "$editor" \
   --user-data-dir="$profile/user" --extensions-dir="$profile/extensions" \
   --disable-telemetry --disable-updates --disable-gpu --skip-welcome --skip-release-notes \
   --extensionDevelopmentPath="$driver" \
   --extensionTestsPath="$PWD/editors/vscode/test.cjs" \
-  "$LAWLS_TEST_FILES" >"$profile/test.log" 2>&1; then
+  "$LAWLS_TEST_FILES" </dev/null >"$profile/test.log" 2>&1; then
   tail -80 "$profile/test.log" >&2
   exit 1
 fi
-grep 'Heme Law passed' "$profile/test.log"
+grep 'Heme Law passed' "$profile/test.log" || {
+  echo "VS Code exited without the law test result. Check VSCODE_BIN ($editor)." >&2
+  exit 1
+}
