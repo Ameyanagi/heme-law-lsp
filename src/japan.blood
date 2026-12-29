@@ -1,0 +1,89 @@
+namespace lawls
+
+priv fn act_header(line: str) -> str {
+    if line.starts_with("法令名：") || line.starts_with("法令名:") {
+        let start = if line.starts_with("法令名：") { "法令名：".len() } else { "法令名:".len() }
+        let name = trim_end(line[spaces(line, start)..])
+        if !name.is_empty() && name.len() <= 240 { return "JP:$name" }
+    }
+    ""
+}
+
+priv fn name_break(c: u32) -> bool {
+    blank(c) || c == '、' || c == '。' || c == '：' || c == ':' || c == '（' ||
+        c == '(' || c == '「' || c == '」' || c == 'は' || c == 'に' || c == 'を'
+}
+
+// A leading act name qualifies the number even if the target isn't open.
+// Prefer explicit quotes when names contain particles or punctuation.
+priv fn act_before(prefix: str) -> Option<str> {
+    let s = trim_end(prefix)
+    if s.ends_with("」") {
+        let end = s.len() - "」".len()
+        let start = s.floor_char_boundary(end - std.num.min(end, 240 + "「".len()))
+        let .Ok(open) = try s[start..end].rfind("「") else { return .None }
+        let name = s[start + open + "「".len()..end]
+        if name.is_empty() || name.contains("」") { return .None }
+        return .Some("JP:$name")
+    }
+    if s.ends_with("）") || s.ends_with(")") { return .None }
+    if s.ends_with("法") || s.ends_with("法律") || s.ends_with("令") ||
+       s.ends_with("規則") || s.ends_with("条例") || s.ends_with("条約") || s.ends_with("規程") {
+        let start = s.len()
+        while start > 0 {
+            let prev = s.floor_char_boundary(start - 1)
+            if name_break(std.text.decode_char(s, prev).c) { break }
+            start = prev
+            if s.len() - start > 240 { return .None }
+        }
+        let name = s[start..]
+        if name == "本法" || name == "この法律" { return .Some("") }
+        return .Some("JP:$name")
+    }
+    .Some("")
+}
+
+priv fn number_end(line: str, start: u64) -> u64 {
+    let end = start
+    while end < line.len() {
+        let ch = std.text.decode_char(line, end)
+        if !numeric(ch.c) { break }
+        end += ch.len
+    }
+    end
+}
+
+priv fn ordinal_end(line: str, start: u64, suffix: str) -> u64 {
+    if !line.matches_at(start, "第") { return start }
+    let digits = start + "第".len()
+    let end = number_end(line, digits)
+    if line.matches_at(end, suffix) && numeral(line[digits..end]).is_some() {
+        return end + suffix.len()
+    }
+    start
+}
+
+priv fn article(line: str, start: u64, lead: u64) -> Option<Citation> {
+    if !line.matches_at(start, "第") { return .None }
+    let digits = start + "第".len()
+    let stop = number_end(line, digits)
+    if !line.matches_at(stop, "条") { return .None }
+    let n = numeral(line[digits..stop])?
+    let id = "$n"
+    let end = stop + "条".len()
+    while line.matches_at(end, "の") {
+        if line.matches_at(end, "の一部") { break }
+        let from = end + "の".len()
+        let to = number_end(line, from)
+        if to == from { break }
+        let part = numeral(line[from..to])?
+        id.push("-$part")
+        end = to
+    }
+    let body = spaces(line, end)
+    let heading = start == lead && body > end && body < line.len()
+    let scope = act_before(line[..start])?
+    end = ordinal_end(line, end, "項")
+    end = ordinal_end(line, end, "号")
+    .Some(Citation { id, end, scope, heading })
+}

@@ -1,0 +1,102 @@
+namespace lawls
+
+priv struct Library {
+    files: Map<str, Outline> = Map.new<str, Outline>()
+}
+
+priv fn selected(library: Library, ctx: heme.Context, pos: heme.Position) -> Option<view Entry> from { library } {
+    let outline = library.files.get_view(ctx.document.uri())?
+    entry_at(outline, pos)
+}
+
+// The leading '#' denotes document-local identity. A qualified citation
+// may appear in any other draft, including one without its own title.
+priv fn candidates(library: Library, source: str, key: str) -> Vec<heme.Location> {
+    let found: Vec<heme.Location> = []
+    for uri in library.files.keys_view() {
+        if key.starts_with("#") && uri != source { continue }
+        let .Some(outline) = library.files.get_view(uri) else { continue }
+        for i in outline.headings {
+            let e = outline.entries[i]
+            if e.key == key { found.push(heme.Location { uri: uri.clone(), range: e.range }) }
+        }
+    }
+    found
+}
+
+priv fn definition(mut library: Library, ctx: heme.Context, pos: heme.Position) -> heme.Answer<Vec<heme.Location>> {
+    let .Some(entry) = selected(library, ctx, pos) else { return .Empty }
+    let matches = candidates(library, ctx.document.uri(), entry.key)
+    if matches.is_empty() { return .Empty }
+    .Value(move matches)
+}
+
+priv fn references(mut library: Library, ctx: heme.Context, pos: heme.Position,
+    include: bool) -> heme.Answer<Vec<heme.Location>> {
+    let .Some(entry) = selected(library, ctx, pos) else { return .Empty }
+    let results: Vec<heme.Location> = []
+    let resolved = false
+    for uri in library.files.keys_view() {
+        if entry.key.starts_with("#") && uri != ctx.document.uri() { continue }
+        let .Some(outline) = library.files.get_view(uri) else { continue }
+        for e in outline.entries {
+            if e.key != entry.key { continue }
+            if e.heading.is_some() {
+                resolved = true
+                if !include { continue }
+            }
+            results.push(heme.Location { uri: uri.clone(), range: e.range })
+        }
+    }
+    if !resolved { return .Empty }
+    .Value(move results)
+}
+
+priv fn heading_text(library: Library, hit: heme.Location) -> Option<str> {
+    let outline = library.files.get_view(hit.uri)?
+    let e = entry_at(outline, hit.range.start)?
+    let .Some(h) = e.heading else { return .None }
+    let prefix = if outline.scope.starts_with("US:") {
+        "${outline.scope[3..]} U.S.C. "
+    } else if outline.scope.starts_with("JP:") {
+        "${outline.scope[3..]} "
+    } else { "" }
+    .Some("Open draft · $prefix${h.label}\n${h.detail}")
+}
+
+priv fn hover(mut library: Library, ctx: heme.Context, pos: heme.Position) -> heme.Answer<heme.Hover> {
+    let .Some(entry) = selected(library, ctx, pos) else { return .Empty }
+    let matches = candidates(library, ctx.document.uri(), entry.key)
+    if matches.is_empty() { return .Empty }
+    let text = if matches.len() == 1 {
+        let .Some(preview) = heading_text(library, matches[0]) else { return .Empty }
+        preview
+    } else {
+        "${matches.len()} matching headings in open drafts. Go to Definition lists all candidates."
+    }
+    .Value(heme.Hover { text, range: .Some(entry.range) })
+}
+
+priv fn server() -> heme.Server<Library> {
+    let handlers = heme.Handlers<Library> {
+        analyze: .Some(analyze)
+        removed: .Some(removed)
+        definition: .Some(definition)
+        references: .Some(references)
+        hover: .Some(hover)
+        document_symbols: .Some(symbols)
+        completion: .Some(completion)
+        completion_triggers: ["§", "第"]
+    }
+    heme.Server.with_handlers(move Library {}, move handlers)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let s = server()
+    try { s.serve_stdio()? } catch {
+        _ => {
+            std.sys.Stdio.eprintln("lawls could not read or write an LSP message.")
+            1
+        },
+    }
+}

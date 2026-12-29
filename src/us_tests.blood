@@ -1,0 +1,32 @@
+namespace lawls
+
+test "US sections recognize title qualifiers, narrow spaces and pinpoint references" {
+    assert title_header("TITLE 99—Blue stars") == "US:99"
+    assert title_header("Title 99") == "US:99"
+    assert title_header("Title 99 of this proposal") == ""
+    let .Some(head) = section("§123a–2. Sky", 0, 0) else { assert false; return }
+    assert head.heading
+    assert head.id == "123a-2"
+    for text in ["99 U.S.C. § 123a-2", "99 U.S.C. 123a–2", "99 USC §123a-2", "section 123a-2 of title 99"] {
+        let .Some(hit) = section(text, 0, 0) else { assert false; return }
+        assert hit.scope == "US:99"
+        assert hit.id == head.id
+        assert !hit.heading
+        assert hit.end == text.len()
+    }
+    let text = "section 123a-2(a)(2)(B) of this title."
+    let .Some(ref) = section(text, 0, 0) else { assert false; return }
+    assert ref.scope == ""
+    assert ref.id == head.id
+    assert ref.end == text.len() - 1
+}
+
+test "US sections reject malformed or out-of-scope references" {
+    for text in ["§ 4.02", "§ 3-", "§§ 3–4", "§ 4 of the Other Act", "section 123", "X99 USC § 4", "§ 3/2"] {
+        assert section(text, 0, 0).is_none()
+    }
+    for prefix in ["91 CFR ", "91 C.F.R. ", "Other Act ", "Other Code ", "Other Law ",
+                   "Other Gen. Stat. ", "§", "Pub. L. 99-100, "] {
+        assert section("${prefix}§ 55.", prefix.len(), 0).is_none()
+    }
+}

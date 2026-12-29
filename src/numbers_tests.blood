@@ -1,0 +1,20 @@
+namespace lawls
+
+test "Japanese number forms normalize to the same identifier" {
+    for text in ["千二百三十四", "１２３４", "1234", "一二三四", "一千二百三十四"] {
+        assert numeral(text) == .Some(1234)
+    }
+    assert numeral("一〇五") == .Some(105)
+    assert numeral("千五") == .Some(1005)
+    assert numeral("十一万二千百二十") == .Some(112120)
+    assert numeral("九千九百九十九万九千九百九十九") == .Some(99999999)
+    assert numeral("十") == .Some(10)
+    assert numeral("十二") == .Some(12)
+}
+
+test "Malformed and excessive Japanese numbers never alias valid articles" {
+    for text in ["", "零", "0", "一零百", "百百", "十百", "二三十", "二2", "2十", "三万万",
+                 "一二三四五六七八九", "9999999999999999999999999999999999999", "第八", "🪐"] {
+        assert numeral(text).is_none()
+    }
+}

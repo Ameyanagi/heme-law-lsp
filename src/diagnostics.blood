@@ -1,0 +1,61 @@
+namespace lawls
+
+// Collect only the keys shared by distinct drafts. Repeated headings
+// inside a single draft get a separate, more specific warning.
+priv fn conflicts(library: Library, scope: str) -> Set<str> {
+    let owners = Map.new<str, u64>()
+    let shared = Set.new<str>()
+    if scope.is_empty() || library.files.len() < 2 { return shared }
+    for i in 0..library.files.len() {
+        let outline = library.files.values_view()[i]
+        if outline.scope != scope { continue }
+        for j in outline.headings {
+            let e = outline.entries[j]
+            if owners.get_view(e.key) is .Some(previous) {
+                if previous != i { let _ = shared.insert(e.key.clone()) }
+            } else {
+                owners.insert(e.key.clone(), i)
+            }
+        }
+    }
+    shared
+}
+
+priv fn refresh(library: Library, workspace: heme.Workspace, scope: str, changed: str, mut client: heme.Client) {
+    let shared = conflicts(library, scope)
+    for uri in library.files.keys_view() {
+        if scope.is_empty() && uri != changed { continue }
+        let .Some(outline) = library.files.get_view(uri) else { continue }
+        if outline.scope != scope { continue }
+        let .Some(doc) = workspace.documents.get(uri) else { continue }
+        let problems = duplicates(outline)
+        for i in outline.headings {
+            let e = outline.entries[i]
+            if shared.contains(e.key) {
+                problems.push(heme.Diagnostic {
+                    range: e.range, severity: 3, source: .Some("lawls"), code: .Some("ambiguous-heading")
+                    message: "Another open draft defines this number under the same title or act."
+                })
+            }
+        }
+        client.publish_diagnostics(doc, move problems)
+    }
+}
+
+priv fn analyze(mut library: Library, ctx: heme.Context, mut client: heme.Client) {
+    let doc = ctx.document
+    let next = scan(doc)
+    let scope = next.scope.clone()
+    let previous = library.files.remove(doc.uri())
+    library.files.insert(doc.uri().to_owned(), move next)
+    if previous is .Some(old) && !old.scope.is_empty() && old.scope != scope {
+        refresh(library, ctx.workspace, old.scope, doc.uri(), mut client)
+    }
+    refresh(library, ctx.workspace, scope, doc.uri(), mut client)
+}
+
+priv fn removed(mut library: Library, workspace: heme.Workspace, uri: str, _reason: heme.Removal,
+    mut client: heme.Client) {
+    let .Some(old) = library.files.remove(uri) else { return }
+    if !old.scope.is_empty() { refresh(library, workspace, old.scope, uri, mut client) }
+}

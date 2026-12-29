@@ -1,0 +1,125 @@
+namespace lawls
+
+priv fn matches(line: str, start: u64, word: str) -> bool {
+    let end = start + word.len()
+    end <= line.len() && std.bytes.eq_ignore_ascii_case(line, start, end, word)
+}
+
+priv fn after_word(line: str, start: u64, word: str) -> Option<u64> {
+    if !matches(line, start, word) { return .None }
+    let end = start + word.len()
+    let next = spaces(line, end)
+    if next == end { return .None }
+    .Some(next)
+}
+
+priv fn title_end(line: str, start: u64) -> Option<u64> {
+    if start == line.len() || line.byte(start) == '0' { return .None }
+    let end = line.skip_bytes(start, |c| { std.text.is_ascii_digit(c) })
+    if end == start || end - start > 3 { return .None }
+    .Some(end)
+}
+
+priv fn title_header(line: str) -> str {
+    let .Some(start) = after_word(line, 0, "title") else { return "" }
+    let .Some(end) = title_end(line, start) else { return "" }
+    let rest = line[spaces(line, end)..]
+    if rest.is_empty() || rest.starts_with("—") || rest.starts_with("–") || rest.starts_with("-") {
+        return "US:${line[start..end]}"
+    }
+    ""
+}
+
+priv fn external_prefix(prefix: str) -> bool {
+    let s = trim_end(prefix)
+    let start = s.floor_char_boundary(s.len() - std.num.min(s.len(), 48))
+    let tail = std.text.ascii_lower_str(s[start..].clone())
+    tail.ends_with("§") || tail.ends_with("cfr") || tail.ends_with("c.f.r.") ||
+        tail.ends_with("usc") || tail.ends_with("u.s.c.") || tail.ends_with(" code") ||
+        tail.ends_with(" act") || tail.ends_with(" law") || tail.ends_with(" stat.") ||
+        tail.ends_with("u.s.c.a.") || tail.ends_with("u.s.c.s.") || tail.contains("pub. l.")
+}
+
+priv fn section_end(line: str, start: u64) -> Option<u64> {
+    if start == line.len() || !std.text.is_ascii_digit(line.byte(start)) { return .None }
+    let end = line.skip_bytes(start, |c| { std.text.is_ascii_alnum(c) })
+    while line.matches_at(end, "-") || line.matches_at(end, "–") {
+        let next = end + if line.byte(end) == '-' { 1 } else { "–".len() }
+        end = line.skip_bytes(next, |c| { std.text.is_ascii_alnum(c) })
+        if end == next { return .None }
+    }
+    if line.matches_at(end, "/") || line.matches_at(end, "_") { return .None }
+    if line.matches_at(end, ".") && end + 1 < line.len() && std.text.is_ascii_alnum(line.byte(end + 1)) {
+        return .None
+    }
+    .Some(end)
+}
+
+priv fn pinpoint_end(line: str, start: u64) -> u64 {
+    let end = start
+    while line.matches_at(end, "(") {
+        let stop = line.skip_bytes(end + 1, |c| { std.text.is_ascii_alnum(c) })
+        if stop == end + 1 || !line.matches_at(stop, ")") { break }
+        end = stop + 1
+    }
+    end
+}
+
+// "section N of the Other Act" and "section N of this title" have
+// different scopes. Never guess when the source is left unspecified.
+priv fn title_suffix(line: str, start: u64, mut hit: Citation) -> bool {
+    let .Some(which) = after_word(line, start, "of") else { return false }
+    if after_word(line, which, "title") is .Some(digits) {
+        let .Some(end) = title_end(line, digits) else { return false }
+        if end < line.len() && std.text.is_ascii_alnum(line.byte(end)) { return false }
+        hit.scope = "US:${line[digits..end]}"
+        hit.end = end
+        return true
+    }
+    let .Some(title) = after_word(line, which, "this") else { return false }
+    if !matches(line, title, "title") { return false }
+    let end = title + "title".len()
+    if end < line.len() && std.text.is_ascii_alnum(line.byte(end)) { return false }
+    hit.end = end
+    true
+}
+
+priv fn section(line: str, start: u64, lead: u64) -> Option<Citation> {
+    let at = start
+    let scope = ""
+    let sign = line.matches_at(start, "§")
+    let word = matches(line, start, "section")
+    if sign {
+        if start > lead && external_prefix(line[..start]) { return .None }
+        at = spaces(line, start + "§".len())
+    } else {
+        if start > 0 && std.text.is_ascii_alnum(line.byte(start - 1)) { return .None }
+        if word {
+            at = after_word(line, start, "section")?
+        } else {
+            let end = title_end(line, start)?
+            let code = spaces(line, end)
+            if code == end { return .None }
+            at = if matches(line, code, "U.S.C.") {
+                spaces(line, code + "U.S.C.".len())
+            } else {
+                after_word(line, code, "USC")?
+            }
+            if line.matches_at(at, "§") { at = spaces(line, at + "§".len()) }
+            scope = "US:${line[start..end]}"
+        }
+    }
+    let stop = section_end(line, at)?
+    let id = line[at..stop].clone().replace("–", "-")
+    let end = pinpoint_end(line, stop)
+    let hit = Citation { end, id, scope }
+    if sign && start == lead && end == stop && line.matches_at(end, ".") {
+        let body = spaces(line, end + 1)
+        hit.heading = body > end + 1 && body < line.len()
+    }
+    let tail = spaces(line, end)
+    if word || (sign && after_word(line, tail, "of").is_some()) {
+        if !title_suffix(line, tail, mut hit) { return .None }
+    }
+    .Some(move hit)
+}

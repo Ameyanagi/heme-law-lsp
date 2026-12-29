@@ -1,0 +1,37 @@
+namespace lawls
+
+test "Japanese articles distinguish branches, particles and paragraph references" {
+    let .Some(head) = article("第百五条の二の三　青い星。", 0, 0) else { assert false; return }
+    assert head.id == "105-2-3"
+    assert head.heading
+    let text = "第１０５条の２の３第一項第二号を読む。"
+    let .Some(found) = article(text, 0, 0) else { assert false; return }
+    assert !found.heading
+    assert found.id == head.id
+    assert text[..found.end] == "第１０５条の２の３第一項第二号"
+    let .Some(base) = article("第二条の規定", 0, 0) else { assert false; return }
+    assert base.id == "2"
+    assert base.end == "第二条".len()
+    assert article("第二条の二十十　草稿", 0, 0).is_none()
+    assert article("第一項", 0, 0).is_none()
+}
+
+test "Japanese act qualifiers are explicit, even next to other words" {
+    for prefix in ["「青い星法」", "青い星法", "参照：青い星法", "青い星法　"] {
+        let .Some(item) = article("${prefix}第九条", prefix.len(), 0) else { assert false; return }
+        assert item.scope == "JP:青い星法"
+        assert !item.heading
+    }
+    for prefix in ["本法", "この法律", "参照：", "及び", "🪐 "] {
+        let .Some(item) = article("${prefix}第九条", prefix.len(), 0) else { assert false; return }
+        assert item.scope.is_empty()
+    }
+    assert article("他法（案）第九条", "他法（案）".len(), 0).is_none()
+}
+
+test "An act ending in 基本法 stays qualified and an ordinary の一部 stays outside the article" {
+    let .Some(hit) = article("草稿基本法第五条の一部", "草稿基本法".len(), 0) else { assert false; return }
+    assert hit.scope == "JP:草稿基本法"
+    assert hit.id == "5"
+    assert hit.end == "草稿基本法第五条".len()
+}

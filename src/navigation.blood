@@ -1,0 +1,143 @@
+namespace lawls
+
+priv fn symbol_start(doc: heme.Document, number: u64) -> u64 {
+    if caption_before(doc, number).is_some() { return number - 1 }
+    number
+}
+
+priv fn symbols(mut library: Library, ctx: heme.Context) -> heme.Answer<Vec<heme.DocumentSymbol>> {
+    let doc = ctx.document
+    let .Some(outline) = library.files.get_view(doc.uri()) else { return .Empty }
+    let results: Vec<heme.DocumentSymbol> = []
+    for i in 0..outline.headings.len() {
+        let e = outline.entries[outline.headings[i]]
+        let .Some(heading) = e.heading else { continue }
+        let start = symbol_start(doc, e.range.start.line)
+        let after = if i + 1 < outline.headings.len() {
+            symbol_start(doc, outline.entries[outline.headings[i + 1]].range.start.line)
+        } else { doc.line_count() }
+        let last = after - 1
+        let end = e.range.end
+        while last >= e.range.start.line {
+            let .Some(line) = doc.line(last) else { break }
+            if spaces(line, 0) < line.len() {
+                end = heme.Position { line: last, character: doc.encoding().units(line) }
+                break
+            }
+            if last == 0 { break }
+            last -= 1
+        }
+        results.push(heme.DocumentSymbol {
+            name: heading.label.clone(), detail: .Some(heading.detail.clone()), kind: .Module
+            range: heme.Range { start: heme.Position { line: start, character: 0 }, end }
+            selection_range: e.range
+        })
+    }
+    .Value(move results)
+}
+
+priv struct Prefix {
+    range: heme.Range
+    typed: str
+    number: str
+    scope: str
+}
+
+priv fn title_before(prefix: str) -> Option<str> {
+    let left = trim_end(prefix)
+    for code in ["U.S.C.", "USC"] {
+        if left.len() < code.len() { continue }
+        let at = left.len() - code.len()
+        if !matches(left, at, code) { continue }
+        let head = trim_end(left[..at])
+        let digits = head.rskip_bytes(head.len(), |c| { std.text.is_ascii_digit(c) })
+        if head.len() == at || title_end(head, digits).is_none() { return .None }
+        if digits > 0 && std.text.is_ascii_alnum(head.byte(digits - 1)) { return .None }
+        return .Some("US:${head[digits..]}")
+    }
+    if external_prefix(left) { return .None }
+    .Some("")
+}
+
+priv fn partial_article(rest: str) -> Option<str> {
+    if rest.is_empty() { return .Some("") }
+    let at = number_end(rest, 0)
+    let id = "${numeral(rest[..at])?}"
+    if at == rest.len() { return .Some(move id) }
+    if !rest.matches_at(at, "条") { return .None }
+    at += "条".len()
+    while at < rest.len() {
+        if !rest.matches_at(at, "の") { return .None }
+        let digits = at + "の".len()
+        id.push("-")
+        if digits == rest.len() { break }
+        at = number_end(rest, digits)
+        std.text.push_u64(mut id, numeral(rest[digits..at])?)
+    }
+    .Some(move id)
+}
+
+// Separate editor prefix matching from citation parsing. A user may be
+// typing the first digit, in a different script from the target heading.
+priv fn prefix_at(doc: heme.Document, pos: heme.Position, local: str) -> Option<Prefix> {
+    if doc.language_id() != "jplaw" && doc.language_id() != "uslaw" { return .None }
+    let line = doc.line(pos.line)?
+    let base = doc.offset_at(heme.Position { line: pos.line, character: 0 })?
+    let cursor = doc.offset_at(pos)? - base
+    let jp = doc.language_id() == "jplaw"
+    let marker = if jp { "第" } else { "§" }
+    let .Ok(start) = try line[..cursor].rfind(marker) else { return .None }
+    let rest = line[start + marker.len()..cursor]
+    let scope = if jp { act_before(line[..start])? } else { title_before(line[..start])? }
+    if scope.is_empty() { scope = local.clone() }
+    let number = if jp {
+        partial_article(rest)?
+    } else {
+        let part = rest[spaces(rest, 0)..].clone()
+        for c in part.chars() {
+            if c != '-' && c != '–' && (c > 127 || !std.text.is_ascii_alnum(c.to_u8())) { return .None }
+        }
+        part.replace("–", "-")
+    }
+    let point = heme.Position { line: pos.line, character: doc.encoding().units(line[..start]) }
+    .Some(Prefix {
+        range: heme.Range { start: point, end: pos }, typed: line[start..cursor].clone(), number, scope
+    })
+}
+
+priv fn completion(mut library: Library, ctx: heme.Context, pos: heme.Position,
+    _trigger: heme.CompletionTrigger) -> heme.Answer<heme.CompletionList> {
+    let doc = ctx.document
+    let .Some(local) = library.files.get_view(doc.uri()) else { return .Empty }
+    let .Some(prefix) = prefix_at(doc, pos, local.scope) else { return .Empty }
+    // Ask again as a Japanese prefix grows. The editor's literal filter
+    // cannot infer that 第１２ and 第十二 refer to the same article.
+    let list = heme.CompletionList { items: [], is_incomplete: doc.language_id() == "jplaw" }
+    let seen = Map.new<str, u64>()
+    for uri in library.files.keys_view() {
+        if prefix.scope.is_empty() && uri != doc.uri() { continue }
+        let .Some(outline) = library.files.get_view(uri) else { continue }
+        if prefix.scope != outline.scope { continue }
+        for i in outline.headings {
+            let e = outline.entries[i]
+            let .Some(h) = e.heading else { continue }
+            let id = e.key[prefix.scope.len() + 1..]
+            if !id.starts_with(prefix.number) && !h.label.starts_with(prefix.typed) { continue }
+            if seen.get_view(e.key) is .Some(index) {
+                list.items[index].detail = .Some("Multiple matching headings in open drafts.")
+                continue
+            }
+            seen.insert(e.key.clone(), list.items.len())
+            if list.items.len() >= 100 {
+                list.is_incomplete = true
+                return .Value(move list)
+            }
+            list.items.push(heme.CompletionItem {
+                label: h.label.clone(), kind: .Reference, detail: .Some(h.detail.clone())
+                filter_text: if h.label.starts_with(prefix.typed) { .None } else { .Some("${prefix.typed} ${h.label}") }
+                text_edit: .Some(heme.TextEdit { range: prefix.range, new_text: h.label.clone() })
+            })
+        }
+    }
+    .Value(move list)
+}

@@ -1,0 +1,55 @@
+{
+  "name": "heme-law",
+  "displayName": "Heme Law",
+  "description": "Navigate US Code sections and Japanese statute articles in open plain-text drafts.",
+  "version": "0.1.0",
+  "publisher": "heme-local",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ameyanagi/heme-law-lsp.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "main": "./extension.cjs",
+  "activationEvents": ["onLanguage:uslaw", "onLanguage:jplaw"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "uslaw",
+        "aliases": [
+          "US Code draft"
+        ],
+        "extensions": [
+          ".uslaw"
+        ]
+      },
+      {
+        "id": "jplaw",
+        "aliases": [
+          "Japanese statute draft",
+          "日本法令草稿"
+        ],
+        "extensions": [
+          ".jplaw"
+        ]
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1"
+  }
+}

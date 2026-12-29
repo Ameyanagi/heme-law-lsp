@@ -1,0 +1,69 @@
+namespace lawls
+
+priv fn sample(language: str, text: str, encoding: heme.Encoding) -> heme.Document {
+    heme.Document.new("file:///draft", language.clone(), 1, text.clone(), encoding)
+}
+
+test "Japanese duplicate detection normalizes forms and preserves branch identity" {
+    let doc = sample("jplaw", "\r\n法令名：星舟法\r\n（航路）\r\n第十条の二　草稿。\r\n第１０条　草稿。\r\n第10条の2　本法第十条第一項を参照。", .Utf16)
+    let outline = scan(doc)
+    assert outline.scope == "JP:星舟法"
+    assert outline.entries.len() == 4
+    let .Some(first) = outline.entries[0].heading else { assert false; return }
+    assert first.label == "第十条の二"
+    assert first.detail == "（航路）"
+    assert outline.entries[1].key == outline.entries[3].key
+    assert outline.entries[0].key != outline.entries[1].key
+    let problems = duplicates(outline)
+    assert problems.len() == 1
+    assert problems[0].range == outline.entries[2].range
+    assert problems[0].range.start.line == 5
+}
+
+test "US scope and the negotiated encoding apply to every citation on a line" {
+    let line = "🪐 see § 5(a), また 88 U.S.C. § 5(a) or 99 U.S.C. 5."
+    for enc in [heme.Encoding.Utf16, heme.Encoding.Utf8, heme.Encoding.Utf32] {
+        let doc = sample("uslaw", "Title 99\r\n  §5. Test\r\n$line", enc)
+        let outline = scan(doc)
+        assert outline.scope == "US:99"
+        assert outline.entries.len() == 4
+        assert outline.entries[0].key == outline.entries[1].key
+        assert outline.entries[0].key != outline.entries[2].key
+        assert outline.entries[0].key == outline.entries[3].key
+        let .Some(first) = outline.entries[0].heading else { assert false; return }
+        assert first.label == "§5"
+        assert first.detail == "Test"
+        let pos = outline.entries[2].range.start
+        assert pos.character == enc.units("🪐 see § 5(a), また ")
+        assert entry_at(outline, pos).is_some()
+        assert entry_at(outline, outline.entries[2].range.end).is_none()
+        assert duplicates(outline).is_empty()
+    }
+}
+
+test "Other document types and unrecognized headings stay silent" {
+    assert scan(sample("plaintext", "§1. Draft\n第七条　仮", .Utf16)).entries.is_empty()
+    let plain = scan(sample("uslaw", "Notes\nTitle 1\n§ 4.2\n21 CFR § 4.\n§§ 4 and 5", .Utf16))
+    assert plain.scope.is_empty()
+    assert plain.entries.is_empty()
+}
+
+test "Partial citations retain nonoverlapping, reversible Unicode ranges" (seed: u64, mut t: std.Tape) {
+    let chunks = ["§", "§4.", "🪐", "USC", "法", "第", "条の", "第八条", "３", "三", "12", "（", "」", "　", " ", "\r", "\n", "–", "á", "　|"]
+    let text = "第十条　🪐\r\n§1. Sky\n"
+    for _ in 0..40 { text.push(chunks[t.pick(chunks.len())]) }
+    let enc: heme.Encoding = match seed % 3 { 0 => .Utf16, 1 => .Utf8, _ => .Utf32 }
+    for language in ["uslaw", "jplaw"] {
+        let doc = sample(language, text, enc)
+        let outline = scan(doc)
+        let last = 0u64
+        for e in outline.entries {
+            let .Some(a) = doc.offset_at(e.range.start) else { assert false; return }
+            let .Some(b) = doc.offset_at(e.range.end) else { assert false; return }
+            assert a >= last
+            assert a < b
+            assert doc.range(a, b) == .Some(e.range)
+            last = b
+        }
+    }
+}

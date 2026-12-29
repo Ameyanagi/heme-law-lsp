@@ -1,0 +1,84 @@
+namespace lawls
+
+priv fn kanji_digit(c: u32) -> Option<u64> {
+    match c {
+        '〇' | '零' => .Some(0),
+        '一' => .Some(1),
+        '二' => .Some(2),
+        '三' => .Some(3),
+        '四' => .Some(4),
+        '五' => .Some(5),
+        '六' => .Some(6),
+        '七' => .Some(7),
+        '八' => .Some(8),
+        '九' => .Some(9),
+        _ => .None,
+    }
+}
+
+priv fn unit(c: u32) -> Option<u64> {
+    match c {
+        '十' => .Some(10),
+        '百' => .Some(100),
+        '千' => .Some(1000),
+        '万' => .Some(10000),
+        _ => .None,
+    }
+}
+
+priv fn decimal_digit(c: u32) -> Option<u64> {
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_u64()) }
+    if c >= '０' && c <= '９' { return .Some((c - '０').to_u64()) }
+    .None
+}
+
+priv fn numeric(c: u32) -> bool {
+    decimal_digit(c).is_some() || kanji_digit(c).is_some() || unit(c).is_some()
+}
+
+// Units decrease inside each group of four digits. A missing multiplier
+// means one in 十, 百 and 千. Keep a separate group to the left of 万.
+priv fn compound_number(text: str) -> Option<u64> {
+    let high = 0u64
+    let low = 0u64
+    let place = 10000u64
+    let digit = 0u64
+    for c in text.chars() {
+        if kanji_digit(c) is .Some(d) {
+            if digit != 0 || d == 0 { return .None }
+            digit = d
+        } else {
+            let next = unit(c)?
+            if next == 10000 {
+                if high > 0 || low + digit == 0 { return .None }
+                high = (low + digit) * next
+                low = 0
+                place = 10000
+            } else {
+                if next >= place { return .None }
+                low += std.num.max(digit, 1) * next
+                place = next
+            }
+            digit = 0
+        }
+    }
+    .Some(high + low + digit)
+}
+
+// Accept positional Arabic or kanji digits, or conventional unit notation.
+// Limit positional values before multiplication, even for very long input.
+priv fn numeral(text: str) -> Option<u64> {
+    if text.is_empty() { return .None }
+    let arabic = decimal_digit(std.text.decode_char(text, 0).c).is_some()
+    let value = 0u64
+    let count = 0u64
+    for c in text.chars() {
+        if unit(c).is_some() { return compound_number(text) }
+        count += 1
+        if count > 8 { return .None }
+        let d = if arabic { decimal_digit(c)? } else { kanji_digit(c)? }
+        value = value * 10 + d
+    }
+    if value == 0 { return .None }
+    .Some(value)
+}

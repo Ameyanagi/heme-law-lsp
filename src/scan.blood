@@ -1,0 +1,157 @@
+namespace lawls
+
+// Parsers return byte offsets into a single UTF-8 line. An empty scope
+// inherits the document's identity, which may itself be file-local.
+priv struct Citation {
+    end: u64
+    id: str
+    scope: str = ""
+    heading: bool = false
+}
+
+priv fn blank(c: u32) -> bool {
+    c == ' ' || c == '\t' || c == 0x3000 || c == 0xa0 || c == 0x202f
+}
+
+priv fn spaces(text: str, start: u64) -> u64 {
+    let i = start
+    while i < text.len() {
+        let ch = std.text.decode_char(text, i)
+        if !blank(ch.c) { break }
+        i += ch.len
+    }
+    i
+}
+
+priv fn trim_end(text: str) -> view str from { text } {
+    let i = text.len()
+    while i > 0 {
+        let before = text.floor_char_boundary(i - 1)
+        if !blank(std.text.decode_char(text, before).c) { break }
+        i = before
+    }
+    text[..i]
+}
+
+priv struct Heading {
+    label: str
+    detail: str
+}
+
+priv struct Entry {
+    key: str
+    range: heme.Range
+    heading: Option<Heading> = .None
+}
+
+priv struct Outline {
+    scope: str = ""
+    entries: Vec<Entry> = []
+    headings: Vec<u64> = []
+}
+
+priv fn excerpt(text: str) -> view str from { text } {
+    text[..text.floor_char_boundary(std.num.min(text.len(), 240))]
+}
+
+priv fn caption_before(doc: heme.Document, number: u64) -> Option<view str> from { doc } {
+    if doc.language_id() != "jplaw" || number == 0 { return .None }
+    let previous = doc.line(number - 1)?
+    let trimmed = trim_end(previous[spaces(previous, 0)..])
+    if trimmed.starts_with("（") && trimmed.ends_with("）") { return .Some(trimmed) }
+    .None
+}
+
+priv fn caption(doc: heme.Document, number: u64, line: str, end: u64) -> str {
+    if doc.language_id() == "uslaw" { return excerpt(line[spaces(line, end + 1)..]).to_owned() }
+    if caption_before(doc, number) is .Some(text) { return excerpt(text).to_owned() }
+    excerpt(line[spaces(line, end)..]).to_owned()
+}
+
+// Only visit likely starts, and count each span of UTF-8 at most once
+// when converting positions. No rescan of the whole prefix per citation.
+priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: str, lead: u64) {
+    let jp = doc.language_id() == "jplaw"
+    let enc = doc.encoding()
+    let at = lead
+    let prev = 0u64
+    let column = 0u64
+    while at < line.len() {
+        if jp {
+            let .Ok(next) = try line.find_from("第", at) else { break }
+            at = next
+        } else {
+            let b = line.byte(at)
+            if !std.text.is_ascii_digit(b) && b != 'S' && b != 's' && b != 0xc2 {
+                at += 1
+                continue
+            }
+        }
+        let parsed = if jp { article(line, at, lead) } else { section(line, at, lead) }
+        let .Some(hit) = parsed else {
+            at += if jp { "第".len() } else { 1 }
+            continue
+        }
+        column += enc.units(line[prev..at])
+        let start = heme.Position { line: number, character: column }
+        column += enc.units(line[at..hit.end])
+        let end = heme.Position { line: number, character: column }
+        let scope = if hit.scope.is_empty() { outline.scope } else { hit.scope }
+        let key = "$scope#${hit.id}"
+        let entry = Entry { key, range: heme.Range { start, end } }
+        if hit.heading {
+            let detail = caption(doc, number, line, hit.end)
+            entry.heading = .Some(Heading { label: line[at..hit.end].clone(), detail })
+            outline.headings.push(outline.entries.len())
+        }
+        outline.entries.push(move entry)
+        at = hit.end
+        prev = at
+    }
+}
+
+priv fn scan(doc: heme.Document) -> Outline {
+    let outline = Outline {}
+    if doc.language_id() != "jplaw" && doc.language_id() != "uslaw" { return outline }
+    let first = true
+    for number in 0..doc.line_count() {
+        let .Some(line) = doc.line(number) else { continue }
+        let lead = spaces(line, 0)
+        if lead == line.len() { continue }
+        if first {
+            first = false
+            outline.scope = if doc.language_id() == "jplaw" {
+                act_header(line[lead..])
+            } else {
+                title_header(line[lead..])
+            }
+            if !outline.scope.is_empty() { continue }
+        }
+        scan_line(mut outline, doc, number, line, lead)
+    }
+    outline
+}
+
+priv fn entry_at(outline: Outline, pos: heme.Position) -> Option<view Entry> from { outline } {
+    let i = std.slice.partition_point(outline.entries, |entry| { entry.range.end.at_or_before(pos) })
+    let e = outline.entries.get_view(i)?
+    if !e.range.contains(pos) { return .None }
+    .Some(e)
+}
+
+priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {
+    let problems: Vec<heme.Diagnostic> = []
+    let first = Map.new<str, u64>()
+    for i in outline.headings {
+        let e = outline.entries[i]
+        if first.get_view(e.key) is .Some(line) {
+            problems.push(heme.Diagnostic {
+                range: e.range, severity: 2, source: .Some("lawls"), code: .Some("duplicate-heading")
+                message: "Duplicate heading. The same number appears on line $line."
+            })
+        } else {
+            first.insert(e.key.clone(), e.range.start.line + 1)
+        }
+    }
+    problems
+}

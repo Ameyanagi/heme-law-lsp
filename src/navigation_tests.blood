@@ -1,0 +1,82 @@
+namespace lawls
+
+priv fn suggestions(pos: u64) -> str {
+    query("completion", 1, pos).replace(r#""includeDeclaration":true"#, r#""triggerKind":1"#)
+}
+
+test "Outline uses article labels, adjacent captions and ranges ending before the next caption" {
+    let s = server()
+    let caps = r#"{"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":true}}}"#
+    let init = s.handle(INIT.replace("{}", caps))?
+    let providers = std.json.Cursor.new(init[0]).field("result")?.field("capabilities")?
+    assert providers.field("documentSymbolProvider")?.as_bool()?
+    let triggers = providers.field("completionProvider")?.field("triggerCharacters")?.decode<Vec<str>>()?
+    assert triggers.contains("§")
+    assert triggers.contains("第")
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "jplaw", "法令名：草稿法\n（望遠鏡）\n第二条　ここ。\n２　続く。\n\n（星図）\n第三条の二　草稿。\n"))?
+    let result = s.handle(query("documentSymbol", 0, 0))?
+    let symbols = std.json.Cursor.new(result[0]).field("result")?.decode<Vec<heme.DocumentSymbol>>()?
+    assert symbols.len() == 2
+    assert symbols[0].name == "第二条"
+    assert symbols[0].detail == .Some("（望遠鏡）")
+    assert symbols[0].range.start.line == 1
+    assert symbols[0].selection_range.start.line == 2
+    assert symbols[0].range.end.line == 3
+    assert symbols[1].range.start.line == 5
+    assert symbols[1].selection_range.end.character == 5
+    assert symbols[1].range.end.character == 9
+}
+
+test "Completion edits replace just the Japanese prefix and honor an explicit act" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "jplaw", "法令名：星舟法\n🪐 「草稿法」第２\n第二条　自分。"))?
+    let _ = s.handle(opened("b", "jplaw", "法令名：草稿法\n第二条の二　別の草稿。\n第三条　他。"))?
+    let result = s.handle(suggestions(10))?
+    let list = std.json.Cursor.new(result[0]).field("result")?.decode<heme.CompletionList>()?
+    assert list.items.len() == 1
+    let .Some(edit) = list.items[0].text_edit else { assert false; return }
+    assert edit.new_text == "第二条の二"
+    assert edit.range.start.character == 8
+    assert edit.range.end.character == 10
+}
+
+test "US completion understands title-qualified sections and skips unrelated text" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "uslaw", "Title 99\nSee 98 U.S.C. § 1\n§1. Sky"))?
+    let _ = s.handle(opened("b", "uslaw", "Title 98\n§12. Orbit\n§2. Meteor"))?
+    let result = s.handle(suggestions(17))?
+    let list = std.json.Cursor.new(result[0]).field("result")?.decode<heme.CompletionList>()?
+    assert list.items.len() == 1
+    let .Some(edit) = list.items[0].text_edit else { assert false; return }
+    assert edit.new_text == "§12"
+    assert edit.range.start.character == 14
+    assert edit.range.end.character == 17
+    assert s.handle(suggestions(3))?[0].to_str()?.contains(r#""result":null"#)
+}
+
+test "Mixed Japanese number styles complete a branch, leaving following prose alone" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "jplaw", "第十二条の二　テスト。\n第１２条のを参照。\n第十三条　別。"))?
+    let result = s.handle(suggestions(5))?
+    let list = std.json.Cursor.new(result[0]).field("result")?.decode<heme.CompletionList>()?
+    assert list.items.len() == 1
+    let .Some(edit) = list.items[0].text_edit else { assert false; return }
+    assert edit.new_text == "第十二条の二"
+    assert edit.range.end.character == 5
+}
+
+test "A client opening unrelated text cannot enable citation suggestions there" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "plaintext", "Notes\n99 USC §"))?
+    let _ = s.handle(opened("b", "uslaw", "Title 99\n§1. Orbit"))?
+    assert s.handle(suggestions(8))?[0].to_str()?.contains(r#""result":null"#)
+}
