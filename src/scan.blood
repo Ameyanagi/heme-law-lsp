@@ -146,7 +146,7 @@ priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {
         let e = outline.entries[i]
         if first.get_view(e.key) is .Some(line) {
             problems.push(heme.Diagnostic {
-                range: e.range, severity: 2, source: .Some("lawls"), code: .Some("duplicate-heading")
+                range: e.range, severity: .Warning, source: .Some("lawls"), code: .Some("duplicate-heading")
                 message: "Duplicate heading. The same number appears on line $line."
             })
         } else {

@@ -17,7 +17,7 @@
   "activationEvents": ["onLanguage:uslaw", "onLanguage:jplaw"],
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": false
+      "supported": true
     },
     "virtualWorkspaces": {
       "supported": false

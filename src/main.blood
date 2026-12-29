@@ -88,7 +88,7 @@ priv fn server() -> heme.Server<Library> {
         completion: .Some(completion)
         completion_triggers: ["§", "第"]
     }
-    heme.Server.with_handlers(move Library {}, move handlers)
+    heme.Server.new(move Library {}, move handlers)
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio } {

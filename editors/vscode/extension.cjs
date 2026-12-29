@@ -8,7 +8,7 @@ exports.activate = async function () {
   const documentSelector = ['uslaw', 'jplaw'].map(language => ({ language, scheme: 'file' }))
   client = new LanguageClient(
     'heme-law', 'Heme Law',
-    { command, transport: TransportKind.stdio },
+    { command, transport: TransportKind.stdio, options: { cwd: path.dirname(command) } },
     { documentSelector }
   )
   await client.start()

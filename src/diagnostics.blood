@@ -33,7 +33,7 @@ priv fn refresh(library: Library, workspace: heme.Workspace, scope: str, changed
             let e = outline.entries[i]
             if shared.contains(e.key) {
                 problems.push(heme.Diagnostic {
-                    range: e.range, severity: 3, source: .Some("lawls"), code: .Some("ambiguous-heading")
+                    range: e.range, severity: .Information, source: .Some("lawls"), code: .Some("ambiguous-heading")
                     message: "Another open draft defines this number under the same title or act."
                 })
             }
