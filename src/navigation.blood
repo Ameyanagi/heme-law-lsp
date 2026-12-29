@@ -40,14 +40,11 @@ priv fn article_edit_end(line: str, start: u64) -> Option<u64> {
     .Some(at)
 }
 
-priv fn list_predecessor(outline: Outline, doc: heme.Document, point: heme.Position,
-    before: str) -> Option<view Entry> from { outline } {
+priv fn prior_on_line(outline: Outline, point: heme.Position) -> Option<view Entry> from { outline } {
     let i = std.slice.partition_point(outline.entries, |entry| { entry.range.end.at_or_before(point) })
     if i == 0 { return .None }
     let prior = outline.entries.get_view(i - 1)?
     if prior.range.end.line != point.line { return .None }
-    let start = doc.line_prefix(prior.range.end)?.len()
-    if !list_join(before[start..]) { return .None }
     .Some(prior)
 }
 
@@ -62,12 +59,16 @@ priv fn prefix_at(doc: heme.Document, pos: heme.Position, before: view str, loca
     let .Ok(start) = try before.rfind(marker) else { return .None }
     let rest = before[start + marker.len()..]
     let point = heme.Position { line: pos.line, character: pos.character - doc.encoding().units(before[start..]) }
+    let prior = prior_on_line(local, point)
+    let after = if prior is .Some(e) { doc.line_prefix(e.range.end)?.len() } else { 0 }
+    let trail = Trail { gap: before[after..start], prior }
     let owner = if jp {
         let q = act_before(line[..start])?
         let block = supplement_at(local, pos.line)
-        target(q.scope, q.selector, local.scope, block, list_predecessor(local, doc, point, before[..start]))
+        article_target(q.scope, q.selector, local.scope, block, trail)?
     } else {
-        target(completion_title(line, start)?, .Main, local.scope, 0, .None)
+        let source = sign_source(doc, pos.line, before[..start], trail, local.scope)?
+        target(completion_title(line, start, source)?, .Main, local.scope, 0)
     }
     let stop = if jp {
         let end = article_edit_end(line, start)?
@@ -78,25 +79,18 @@ priv fn prefix_at(doc: heme.Document, pos: heme.Position, before: view str, loca
         end
     } else {
         let digits = spaces(line, start + marker.len())
-        if section_end(line, digits) is .Some(end) {
-            end
-        } else {
-            // Preserve an incomplete suffix at EOF, but decline to edit
-            // only the leading digits of an unsupported decimal or ratio.
-            if cursor < line.len() && digits < line.len() && std.text.is_ascii_digit(line.byte(digits)) {
-                return .None
-            }
-            cursor
-        }
+        if digits < line.len() && std.text.is_ascii_digit(line.byte(digits)) {
+            section_end(line, digits, .Completion)?
+        } else { cursor }
     }
     let number = if jp {
         partial_article(rest)?
     } else {
         let part = rest[spaces(rest, 0)..].clone()
         for c in part.chars() {
-            if c != '-' && c != '–' && (c > 127 || !std.text.is_ascii_alnum(c.to_u8())) { return .None }
+            if c != '-' && c != '–' && c != '‑' && (c > 127 || !std.text.is_ascii_alnum(c.to_u8())) { return .None }
         }
-        part.replace("–", "-")
+        part.replace("–", "-").replace("‑", "-")
     }
     let extra = doc.encoding().units(line[cursor..std.num.max(stop, cursor)])
     let end = heme.Position { line: pos.line, character: pos.character + extra }
@@ -137,9 +131,9 @@ priv fn completion(mut library: Library, ctx: heme.Context, pos: heme.Position,
     let .Some(local) = library.files.get_view(doc.uri()) else { return .Empty }
     let .Some(before) = ctx.line_prefix(pos) else { return .Empty }
     let .Some(prefix) = prefix_at(doc, pos, before, local) else { return .Empty }
-    // Ask again as a Japanese prefix grows. The editor's literal filter
-    // cannot infer that 第１２ and 第十二 refer to the same article.
-    let list = heme.CompletionList { items: [], is_incomplete: doc.language_id() == "jplaw" }
+    // The editor cannot infer equivalents like 第１２ and 第十二 or
+    // 102a- and 102a–. Ask again whenever the typed prefix changes.
+    let list = heme.CompletionList { items: [], is_incomplete: true }
     let seen = Map.new<str, u64>()
     let ambiguous = ambiguous_supplements(library, doc.uri(), prefix)
     for uri in library.files.keys_view() {
@@ -159,10 +153,7 @@ priv fn completion(mut library: Library, ctx: heme.Context, pos: heme.Position,
                 continue
             }
             seen.insert(e.key.clone(), list.items.len())
-            if list.items.len() >= 100 {
-                list.is_incomplete = true
-                return .Value(move list)
-            }
+            if list.items.len() >= 100 { return .Value(move list) }
             list.items.push(heme.CompletionItem {
                 label: h.label.clone(), kind: .Reference, detail: .Some(h.detail.clone())
                 filter_text: if h.label.starts_with(prefix.typed) { .None } else { .Some("${prefix.typed} ${h.label}") }

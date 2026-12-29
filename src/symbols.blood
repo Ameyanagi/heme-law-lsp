@@ -14,7 +14,7 @@ priv fn symbol_range(doc: heme.Document, start: u64, after: u64) -> heme.Range {
     while last > start {
         last -= 1
         let .Some(line) = doc.line(last) else { break }
-        if spaces(line, 0) < line.len() {
+        if line_lead(line, last) < line.len() {
             end = heme.Position { line: last, character: doc.encoding().units(line) }
             break
         }
@@ -25,7 +25,7 @@ priv fn symbol_range(doc: heme.Document, start: u64, after: u64) -> heme.Range {
 priv fn supplement_symbol(doc: heme.Document, index: u64, start: u64,
     after: u64) -> Option<heme.DocumentSymbol> {
     let line = doc.line(start)?
-    let lead = spaces(line, 0)
+    let lead = line_lead(line, start)
     let stop = supplement_label_end(line, lead)?
     let name = line[lead..stop].clone()
     let date = trim_end(line[spaces(line, stop)..])

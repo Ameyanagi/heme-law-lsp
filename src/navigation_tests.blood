@@ -195,3 +195,31 @@ test "Completion ranges contain the cursor and preserve both neighboring fragmen
     let .Some(next) = doc.replace(part.range, replacement, 2) else { assert false; return }
     assert next.text() == "$prefix$replacement$suffix"
 }
+
+test "A blank section slot gets its title from the suffix or stays unsupported" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let content = "Title 99\nSee §  of title 98.\nSee §  of the Other Act.\nSee §  of title 98, Code of Federal Regulations.\n§ 101. Local"
+    let _ = s.handle(opened("a", "uslaw", content))?
+    let _ = s.handle(opened("b", "uslaw", "Title 98\n§ 102. Remote"))?
+    let result = completions_in(s.handle(suggestions(6))?)?
+    assert result.items.len() == 1 && result.items[0].label == "§ 102"
+    for row in [2u64, 3] {
+        assert s.handle(line_completion(row, 6))?[0].to_str()?.contains(r#""result":null"#)
+    }
+}
+
+test "US completion requeries for alias spellings and accepts a trailing hyphen before punctuation" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "uslaw", "§ 102a–2. Maps\nSee § 102a-. See another map."))?
+    assert completions_in(s.handle(suggestions(5))?)?.is_incomplete
+    let result = completions_in(s.handle(suggestions(11))?)?
+    assert result.items.len() == 1
+    let .Some(edit) = result.items[0].text_edit else { assert false; return }
+    let .Some(doc) = s.documents().get("file:///a") else { assert false; return }
+    let .Some(next) = doc.replace(edit.range, edit.new_text, 2) else { assert false; return }
+    assert next.text() == "§ 102a–2. Maps\nSee § 102a–2. See another map."
+}

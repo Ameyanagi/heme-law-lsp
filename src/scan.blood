@@ -37,6 +37,13 @@ priv fn spaces(text: str, start: u64) -> u64 {
     i
 }
 
+// Some clients preserve a byte-order mark in the snapshot. Ignore it
+// only at the document start, keeping all positions in original units.
+priv fn line_lead(line: str, number: u64) -> u64 {
+    let bom = number == 0 && line.starts_with("\u{feff}")
+    spaces(line, if bom { "\u{feff}".len() } else { 0 })
+}
+
 priv fn trim_end(text: str) -> view str from { text } {
     let i = text.len()
     while i > 0 {
@@ -73,19 +80,27 @@ priv struct Target {
     part: Part
 }
 
-priv fn target(scope: str, selector: Selector, local: str, block: u64, prior: Option<view Entry>) -> Target {
-    if selector is .Inherit && prior is .Some(e) {
-        if (try e.key.rfind("#")) is .Ok(split) {
-            return Target { scope: e.key[..split].clone(), part: e.part }
-        }
-    }
+// Only the last resolved citation on this line may supply a missing
+// authority. The gap includes any rejected citations in between.
+@derive(Copy)
+priv struct Trail {
+    gap: view str
+    prior: Option<view Entry> = .None
+}
+
+priv fn entry_scope(e: Entry) -> view str from { e } {
+    let .Ok(split) = try e.key.rfind("#") else { return "" }
+    e.key[..split]
+}
+
+priv fn target(scope: view str, selector: Selector, local: str, block: u64) -> Target {
     let part: Part = match selector {
         .Supplement if block == 0 || !scope.is_empty() => .UnspecifiedSupplement,
         .Main => .Main,
         _ if block > 0 => .Supplement(block),
         _ => .Main,
     }
-    Target { scope: if scope.is_empty() { local.clone() } else { scope.clone() }, part }
+    Target { scope: if scope.is_empty() { local.clone() } else { scope.to_owned() }, part }
 }
 
 priv fn excerpt(text: str) -> view str from { text } {
@@ -95,7 +110,7 @@ priv fn excerpt(text: str) -> view str from { text } {
 priv fn caption_before(doc: heme.Document, number: u64) -> Option<view str> from { doc } {
     if doc.language_id() != "jplaw" || number == 0 { return .None }
     let previous = doc.line(number - 1)?
-    let trimmed = trim_end(previous[spaces(previous, 0)..])
+    let trimmed = trim_end(previous[line_lead(previous, number - 1)..])
     if trimmed.starts_with("（") && trimmed.ends_with("）") { return .Some(trimmed) }
     .None
 }
@@ -125,19 +140,32 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
                 continue
             }
         }
+        let prior: Option<view Entry> = if prev > 0 { outline.entries.get_view(outline.entries.len() - 1) } else { .None }
+        let trail = Trail { gap: line[prev..at], prior }
         let parsed = if jp { article(line, at, lead) } else { section(line, at, lead) }
         let .Some(hit) = parsed else {
             at += if jp { "第".len() } else { 1 }
             continue
         }
+        let owner = if jp {
+            let candidate = article_target(hit.scope, hit.selector, outline.scope, outline.supplements.len(), trail)
+            let .Some(qualified) = candidate else { at = hit.end; continue }
+            move qualified
+        } else {
+            if line.matches_at(at, "§") {
+                let .Some(source) = sign_source(doc, number, line[..at], trail, outline.scope) else {
+                    at = hit.end
+                    continue
+                }
+                if source.wrapped { hit.heading = false }
+                if hit.selector is .Inherit { hit.scope = move source.scope }
+            }
+            target(hit.scope, .Main, outline.scope, 0)
+        }
         column += enc.units(line[prev..at])
         let start = heme.Position { line: number, character: column }
         column += enc.units(line[at..hit.end])
         let end = heme.Position { line: number, character: column }
-        let prior: Option<view Entry> = if jp && prev > 0 && list_join(line[prev..at]) {
-            outline.entries.get_view(outline.entries.len() - 1)
-        } else { .None }
-        let owner = target(hit.scope, hit.selector, outline.scope, outline.supplements.len(), prior)
         let key = "${owner.scope}#${hit.id}"
         let entry = Entry { key, part: owner.part, range: heme.Range { start, end } }
         if hit.heading {
@@ -158,7 +186,7 @@ priv fn scan(doc: heme.Document) -> Outline {
     let first = true
     for number in 0..doc.line_count() {
         let .Some(line) = doc.line(number) else { continue }
-        let lead = spaces(line, 0)
+        let lead = line_lead(line, number)
         if lead == line.len() { continue }
         if first {
             first = false
@@ -178,6 +206,7 @@ priv fn scan(doc: heme.Document) -> Outline {
     outline
 }
 
+@derive(Copy)
 priv enum Selection { Token, Caret }
 
 priv fn entry_at(outline: Outline, pos: heme.Position, mode: Selection) -> Option<view Entry> from { outline } {

@@ -46,6 +46,9 @@ Its executable and working directory are fixed inside the extension.
    above the blocks. Both supplements contain that number. Try **F12**
    on `第二条` in `附則第二条` to reach its unique heading.
 
+**F12** and **Shift+F12** work on a citation or immediately after it.
+Where two citations touch, the one under the caret takes precedence.
+
 ## Write a draft
 
 Use one title or act per file. A first nonblank line identifies it.
@@ -61,12 +64,16 @@ is optional for navigation within a single document.
 | Another title or act | `98 U.S.C. § 101`, `98 USC 101`, `section 101 of title 98` | `「星灯法」第二条` or `星灯法第二条` |
 
 - US headings require a period, whitespace and a caption. Letter suffixes
-  retain case. Hyphens and en dashes match in section numbers. A pinpoint
+  retain case. ASCII hyphens, nonbreaking hyphens and en dashes match in
+  section numbers. A pinpoint
   such as `(a)(1)` navigates to its containing section. Spaced initials
   (`98 U. S. C. § 101`), `98 U.S. Code § 101` and `98 U.S.C. Sec. 101`
   also work. Prefer a title number or a clear lead-in such as `See § 101`.
   The scanner skips unfamiliar sources immediately before a section sign
   and citations to appendices, dated editions before the sign and regulations.
+  In `98 U.S.C. § 101 and § 102`, both signs refer to title 98. A single
+  line break may separate a sign from its source or a lead-in such as
+  `as provided in`. A blank line resets that context.
 - Japanese headings require whitespace before the body. A preceding
   `（見出し）` line supplies the caption. ASCII, full-width and common kanji
   numerals through `万` normalize to positive numbers of up to eight digits.
@@ -79,7 +86,10 @@ is optional for navigation within a single document.
   `星舟法（令和八年法律第九十九号）第十二条ノ二`, is skipped. The name
   selects the draft. The number and date do not select an edition.
   Within one line, `星灯法第一条及び第二条` carries the name across
-  the conjunction. A new name or a sentence break ends that association.
+  the conjunction. Short captions, paragraph numbers and connectors
+  such as `若しくは` and `まで及び` can occur between articles.
+  `本則` and `附則` change the part. A new name or a sentence break ends
+  the association.
 - Unqualified references stay in the same file without a header. Otherwise
   they can reach any open file with the same title number or exact act name.
   Explicit citations can reach a named draft from an unnamed file. Leave all
@@ -106,10 +116,11 @@ reports the ambiguity and navigation leaves the choice unresolved.
 ### Scope and sources
 
 The grammar is intentionally narrow. Tables of contents, amendments, multiple
-acts in one file, section lists and ranges, ambiguous prose, relative forms
+acts in one file, lists with omitted section signs, ranges, ambiguous prose, relative forms
 such as `前条`, unrecognized law names, state law and regulations can be
 missed or misread. There is no edition history or lookup outside the open
-documents. Suggestions use the original heading spelling and show up to
+documents. Unknown connectors or authorities can suppress navigation.
+Suggestions use the original heading spelling and show up to
 100 distinct numbers at once. Completing inside a citation replaces its
 whole identifier while preserving a following pinpoint, paragraph or item.
 
@@ -123,7 +134,10 @@ illustrates why a title and section number alone can be ambiguous.
 Japan's [e-Gov Civil Code display](https://laws.e-gov.go.jp/law/129AC0000000089?occasion_date=20250401)
 illustrates article captions, kanji numbers and branches. Its
 [historical text](https://laws.e-gov.go.jp/law/129AC0000000089?occasion_date=20180905)
-includes `ノ` in branch references. The [e-Gov guide to statutory structure](https://laws.e-gov.go.jp/docs/law-data-basic/8ebd8bc-law-structure-and-xml/)
+includes `ノ` in branch references. These e-Gov examples show
+[article lists with intervening paragraphs](https://laws.e-gov.go.jp/law/347AC0000000057?occasion_date=20260515)
+and [ministry ordinance numbers](https://laws.e-gov.go.jp/law/347M50002000039?article=12).
+The [e-Gov guide to statutory structure](https://laws.e-gov.go.jp/docs/law-data-basic/8ebd8bc-law-structure-and-xml/)
 distinguishes the main body and supplementary provisions. These are format
 references. The extension distributes no statutory text.
 

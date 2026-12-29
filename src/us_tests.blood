@@ -27,7 +27,8 @@ test "US sections reject malformed or out-of-scope references" {
     }
     for prefix in ["91 CFR ", "91 C.F.R. ", "Other Act ", "Other Code ", "Other Law ",
                    "Other Gen. Stat. ", "§", "Pub. L. 99-100, "] {
-        assert section("${prefix}§ 55.", prefix.len(), 0).is_none()
+        let draft = sample("uslaw", "${prefix}§ 55.", .Utf16)
+        assert scan(draft).entries.is_empty()
     }
 }
 
