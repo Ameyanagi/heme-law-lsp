@@ -29,7 +29,7 @@ priv fn publish(library: Library, doc: heme.Document, mut client: heme.Client) {
     if library.conflicts.get_view(outline.scope) is .Some(shared) {
         for i in outline.headings {
             let e = outline.entries[i]
-            if shared.contains(e.key) {
+            if e.part is .Main && shared.contains(e.key) {
                 problems.push(heme.Diagnostic {
                     range: e.range, severity: .Information, source: .Some("lawls"), code: .Some("ambiguous-heading")
                     message: "Another open draft defines this number under the same title or act."

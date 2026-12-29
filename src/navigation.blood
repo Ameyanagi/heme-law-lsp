@@ -1,46 +1,11 @@
 namespace lawls
 
-priv fn symbol_start(doc: heme.Document, number: u64) -> u64 {
-    if caption_before(doc, number).is_some() { return number - 1 }
-    number
-}
-
-priv fn symbols(mut library: Library, ctx: heme.Context) -> heme.Answer<Vec<heme.DocumentSymbol>> {
-    let doc = ctx.document
-    let .Some(outline) = library.files.get_view(doc.uri()) else { return .Empty }
-    let results: Vec<heme.DocumentSymbol> = []
-    for i in 0..outline.headings.len() {
-        let e = outline.entries[outline.headings[i]]
-        let .Some(heading) = e.heading else { continue }
-        let start = symbol_start(doc, e.range.start.line)
-        let after = if i + 1 < outline.headings.len() {
-            symbol_start(doc, outline.entries[outline.headings[i + 1]].range.start.line)
-        } else { doc.line_count() }
-        let last = after - 1
-        let end = e.range.end
-        while last >= e.range.start.line {
-            let .Some(line) = doc.line(last) else { break }
-            if spaces(line, 0) < line.len() {
-                end = heme.Position { line: last, character: doc.encoding().units(line) }
-                break
-            }
-            if last == 0 { break }
-            last -= 1
-        }
-        results.push(heme.DocumentSymbol {
-            name: heading.label.clone(), detail: .Some(heading.detail.clone()), kind: .Module
-            range: heme.Range { start: heme.Position { line: start, character: 0 }, end }
-            selection_range: e.range
-        })
-    }
-    .Value(move results)
-}
-
 priv struct Prefix {
     range: heme.Range
     typed: str
     number: str
     scope: str
+    part: Part
 }
 
 priv fn partial_article(rest: str) -> Option<str> {
@@ -51,7 +16,7 @@ priv fn partial_article(rest: str) -> Option<str> {
     if !rest.matches_at(at, "条") { return .None }
     at += "条".len()
     while at < rest.len() {
-        if !rest.matches_at(at, "の") { return .None }
+        if !branch_at(rest, at) { return .None }
         let digits = at + "の".len()
         id.push("-")
         if digits == rest.len() { break }
@@ -61,9 +26,33 @@ priv fn partial_article(rest: str) -> Option<str> {
     .Some(move id)
 }
 
-// Separate editor prefix matching from citation parsing. A user may be
-// typing the first digit, in a different script from the target heading.
-priv fn prefix_at(doc: heme.Document, pos: heme.Position, local: str) -> Option<Prefix> {
+// A completion uses the prefix for filtering, but replaces the entire
+// identifier. Preserve § pinpoints, article paragraphs and ordinary prose.
+priv fn article_edit_end(line: str, start: u64) -> Option<u64> {
+    let at = number_end(line, start + "第".len())
+    if line.matches_at(at, "項") || line.matches_at(at, "号") { return .None }
+    if !line.matches_at(at, "条") { return .Some(at) }
+    at += "条".len()
+    while branch_at(line, at) {
+        let .Some(next) = branch_end(line, at) else { break }
+        at = next
+    }
+    .Some(at)
+}
+
+priv fn list_predecessor(outline: Outline, doc: heme.Document, point: heme.Position) -> Option<view Entry>
+    from { outline } {
+    let i = std.slice.partition_point(outline.entries, |entry| { entry.range.end.at_or_before(point) })
+    if i == 0 { return .None }
+    let prior = outline.entries.get_view(i - 1)?
+    if prior.range.end.line != point.line { return .None }
+    let a = doc.offset_at(prior.range.end)?
+    let b = doc.offset_at(point)?
+    if !list_join(doc.text()[a..b]) { return .None }
+    .Some(prior)
+}
+
+priv fn prefix_at(doc: heme.Document, pos: heme.Position, local: Outline) -> Option<Prefix> {
     if doc.language_id() != "jplaw" && doc.language_id() != "uslaw" { return .None }
     let line = doc.line(pos.line)?
     let base = doc.offset_at(heme.Position { line: pos.line, character: 0 })?
@@ -72,8 +61,34 @@ priv fn prefix_at(doc: heme.Document, pos: heme.Position, local: str) -> Option<
     let marker = if jp { "第" } else { "§" }
     let .Ok(start) = try line[..cursor].rfind(marker) else { return .None }
     let rest = line[start + marker.len()..cursor]
-    let scope = if jp { act_before(line[..start])? } else { completion_title(line, start)? }
-    if scope.is_empty() { scope = local.clone() }
+    let point = heme.Position { line: pos.line, character: doc.encoding().units(line[..start]) }
+    let owner = if jp {
+        let q = act_before(line[..start])?
+        let block = supplement_at(local, pos.line)
+        target(q.scope, q.selector, local.scope, block, list_predecessor(local, doc, point))
+    } else {
+        target(completion_title(line, start)?, .Main, local.scope, 0, .None)
+    }
+    let stop = if jp {
+        let end = article_edit_end(line, start)?
+        if cursor > end && branch_at(line, end) {
+            let digits = end + "の".len()
+            if number_end(line, digits) > digits { return .None }
+        }
+        end
+    } else {
+        let digits = spaces(line, start + marker.len())
+        if section_end(line, digits) is .Some(end) {
+            end
+        } else {
+            // Preserve an incomplete suffix at EOF, but decline to edit
+            // only the leading digits of an unsupported decimal or ratio.
+            if cursor < line.len() && digits < line.len() && std.text.is_ascii_digit(line.byte(digits)) {
+                return .None
+            }
+            cursor
+        }
+    }
     let number = if jp {
         partial_article(rest)?
     } else {
@@ -83,30 +98,60 @@ priv fn prefix_at(doc: heme.Document, pos: heme.Position, local: str) -> Option<
         }
         part.replace("–", "-")
     }
-    let point = heme.Position { line: pos.line, character: doc.encoding().units(line[..start]) }
+    let end = heme.Position { line: pos.line, character: doc.encoding().units(line[..std.num.max(stop, cursor)]) }
     .Some(Prefix {
-        range: heme.Range { start: point, end: pos }, typed: line[start..cursor].clone(), number, scope
+        range: heme.Range { start: point, end }, typed: line[start..cursor].clone(), number
+        scope: move owner.scope, part: owner.part
     })
+}
+
+// From outside a supplement, only suggest numbers unique across all
+// eligible supplementary blocks. Never offer a number that cannot resolve.
+priv fn ambiguous_supplements(library: Library, source: str, prefix: Prefix) -> Set<str> {
+    let ambiguous = Set.new<str>()
+    if !(prefix.part is .UnspecifiedSupplement) { return ambiguous }
+    let seen = Set.new<str>()
+    for uri in library.files.keys_view() {
+        if prefix.scope.is_empty() && uri != source { continue }
+        let .Some(outline) = library.files.get_view(uri) else { continue }
+        if prefix.scope != outline.scope { continue }
+        for i in outline.headings {
+            let e = outline.entries[i]
+            if e.part is .Supplement && !seen.insert(e.key.clone()) { let _ = ambiguous.insert(e.key.clone()) }
+        }
+    }
+    ambiguous
+}
+
+priv fn matching_prefix(prefix: Prefix, id: str, label: str) -> bool {
+    if prefix.typed.ends_with("条") {
+        return id == prefix.number || (id.starts_with(prefix.number) && id.matches_at(prefix.number.len(), "-"))
+    }
+    id.starts_with(prefix.number) || label.starts_with(prefix.typed)
 }
 
 priv fn completion(mut library: Library, ctx: heme.Context, pos: heme.Position,
     _trigger: heme.CompletionTrigger) -> heme.Answer<heme.CompletionList> {
     let doc = ctx.document
     let .Some(local) = library.files.get_view(doc.uri()) else { return .Empty }
-    let .Some(prefix) = prefix_at(doc, pos, local.scope) else { return .Empty }
+    let .Some(prefix) = prefix_at(doc, pos, local) else { return .Empty }
     // Ask again as a Japanese prefix grows. The editor's literal filter
     // cannot infer that 第１２ and 第十二 refer to the same article.
     let list = heme.CompletionList { items: [], is_incomplete: doc.language_id() == "jplaw" }
     let seen = Map.new<str, u64>()
+    let ambiguous = ambiguous_supplements(library, doc.uri(), prefix)
     for uri in library.files.keys_view() {
-        if prefix.scope.is_empty() && uri != doc.uri() { continue }
+        if (prefix.scope.is_empty() || prefix.part is .Supplement) && uri != doc.uri() { continue }
         let .Some(outline) = library.files.get_view(uri) else { continue }
         if prefix.scope != outline.scope { continue }
         for i in outline.headings {
             let e = outline.entries[i]
+            if prefix.part is .UnspecifiedSupplement {
+                if e.part is .Main || ambiguous.contains(e.key) { continue }
+            } else if e.part != prefix.part { continue }
             let .Some(h) = e.heading else { continue }
             let id = e.key[prefix.scope.len() + 1..]
-            if !id.starts_with(prefix.number) && !h.label.starts_with(prefix.typed) { continue }
+            if !matching_prefix(prefix, id, h.label) { continue }
             if seen.get_view(e.key) is .Some(index) {
                 list.items[index].detail = .Some("Multiple matching headings in open drafts.")
                 continue

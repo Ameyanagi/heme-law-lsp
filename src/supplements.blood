@@ -1,0 +1,20 @@
+namespace lawls
+
+// A line such as 附　則　（令和八年法律第九十九号）　抄 opens a new
+// numbering sequence. A line beginning 附則第一条 remains a reference.
+priv fn supplement_label_end(line: str, lead: u64) -> Option<u64> {
+    if !line.matches_at(lead, "附") { return .None }
+    let second = spaces(line, lead + "附".len())
+    if !line.matches_at(second, "則") { return .None }
+    let end = second + "則".len()
+    let rest = trim_end(line[spaces(line, end)..])
+    if rest.is_empty() || rest == "抄" { return .Some(end) }
+    let label = if rest.ends_with("抄") { trim_end(rest[..rest.len() - "抄".len()]) } else { rest }
+    if label.starts_with("（") && label.ends_with("）") { return .Some(end) }
+    if label.starts_with("(") && label.ends_with(")") { return .Some(end) }
+    .None
+}
+
+priv fn supplement_at(outline: Outline, line: u64) -> u64 {
+    std.slice.partition_point(outline.supplements, |start| { start <= line })
+}

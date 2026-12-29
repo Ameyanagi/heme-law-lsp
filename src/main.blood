@@ -10,16 +10,32 @@ priv fn selected(library: Library, ctx: heme.Context, pos: heme.Position) -> Opt
     entry_at(outline, pos)
 }
 
-// The leading '#' denotes document-local identity. A qualified citation
-// may appear in any other draft, including one without its own title.
-priv fn candidates(library: Library, source: str, key: str) -> Vec<heme.Location> {
-    let found: Vec<heme.Location> = []
+priv struct Resolution {
+    locations: Vec<heme.Location> = []
+    part: Part = .Main
+    supplementary_count: u64 = 0
+}
+
+// The leading '#' denotes document-local identity. A supplementary
+// provision has a document-local block number too. An explicit citation
+// from outside a block can identify it only by a unique matching heading.
+priv fn candidates(library: Library, source: str, entry: Entry) -> Resolution {
+    let found = Resolution {}
     for uri in library.files.keys_view() {
-        if key.starts_with("#") && uri != source { continue }
+        if entry.key.starts_with("#") && uri != source { continue }
         let .Some(outline) = library.files.get_view(uri) else { continue }
         for i in outline.headings {
             let e = outline.entries[i]
-            if e.key == key { found.push(heme.Location { uri: uri.clone(), range: e.range }) }
+            if e.key != entry.key { continue }
+            if entry.part is .Main {
+                if !(e.part is .Main) { continue }
+            } else {
+                if e.part is .Main { continue }
+                found.supplementary_count += 1
+                if entry.part is .Supplement && (source != uri || e.part != entry.part) { continue }
+            }
+            found.part = e.part
+            found.locations.push(heme.Location { uri: uri.clone(), range: e.range })
         }
     }
     found
@@ -27,29 +43,34 @@ priv fn candidates(library: Library, source: str, key: str) -> Vec<heme.Location
 
 priv fn definition(mut library: Library, ctx: heme.Context, pos: heme.Position) -> heme.Answer<Vec<heme.Location>> {
     let .Some(entry) = selected(library, ctx, pos) else { return .Empty }
-    let matches = candidates(library, ctx.document.uri(), entry.key)
-    if matches.is_empty() { return .Empty }
-    .Value(move matches)
+    let found = candidates(library, ctx.document.uri(), entry)
+    if found.locations.is_empty() { return .Empty }
+    if entry.part is .UnspecifiedSupplement && found.locations.len() != 1 { return .Empty }
+    .Value(move found.locations)
 }
 
 priv fn references(mut library: Library, ctx: heme.Context, pos: heme.Position,
     include: bool) -> heme.Answer<Vec<heme.Location>> {
     let .Some(entry) = selected(library, ctx, pos) else { return .Empty }
+    let found = candidates(library, ctx.document.uri(), entry)
+    if found.locations.is_empty() { return .Empty }
+    if entry.part is .UnspecifiedSupplement && found.locations.len() != 1 { return .Empty }
     let results: Vec<heme.Location> = []
-    let resolved = false
     for uri in library.files.keys_view() {
         if entry.key.starts_with("#") && uri != ctx.document.uri() { continue }
         let .Some(outline) = library.files.get_view(uri) else { continue }
         for e in outline.entries {
             if e.key != entry.key { continue }
-            if e.heading.is_some() {
-                resolved = true
-                if !include { continue }
+            if e.heading.is_some() && !include { continue }
+            if e.part is .UnspecifiedSupplement {
+                if found.supplementary_count != 1 { continue }
+            } else {
+                if e.part != found.part { continue }
+                if e.part is .Supplement && uri != found.locations[0].uri { continue }
             }
             results.push(heme.Location { uri: uri.clone(), range: e.range })
         }
     }
-    if !resolved { return .Empty }
     .Value(move results)
 }
 
@@ -62,18 +83,21 @@ priv fn heading_text(library: Library, hit: heme.Location) -> Option<str> {
     } else if outline.scope.starts_with("JP:") {
         "${outline.scope[3..]} "
     } else { "" }
+    if e.part is .Supplement(index) { prefix.push("附則 ($index) ") }
     .Some("Open draft · $prefix${h.label}\n${h.detail}")
 }
 
 priv fn hover(mut library: Library, ctx: heme.Context, pos: heme.Position) -> heme.Answer<heme.Hover> {
     let .Some(entry) = selected(library, ctx, pos) else { return .Empty }
-    let matches = candidates(library, ctx.document.uri(), entry.key)
-    if matches.is_empty() { return .Empty }
-    let text = if matches.len() == 1 {
-        let .Some(preview) = heading_text(library, matches[0]) else { return .Empty }
+    let found = candidates(library, ctx.document.uri(), entry)
+    if found.locations.is_empty() { return .Empty }
+    let text = if found.locations.len() == 1 {
+        let .Some(preview) = heading_text(library, found.locations[0]) else { return .Empty }
         preview
+    } else if entry.part is .UnspecifiedSupplement {
+        "${found.locations.len()} matching supplementary headings. The citation does not identify a single block."
     } else {
-        "${matches.len()} matching headings in open drafts. Go to Definition lists all candidates."
+        "${found.locations.len()} matching headings in open drafts. Go to Definition lists all candidates."
     }
     .Value(heme.Hover { text, range: .Some(entry.range) })
 }

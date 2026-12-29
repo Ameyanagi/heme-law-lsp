@@ -49,7 +49,9 @@ test "Other document types and unrecognized headings stay silent" {
 }
 
 test "Partial citations retain nonoverlapping, reversible Unicode ranges" (seed: u64, mut t: std.Tape) {
-    let chunks = ["§", "§4.", "🪐", "USC", "法", "第", "条の", "第八条", "３", "三", "12", "（", "」", "　", " ", "\r", "\n", "–", "á", "　|"]
+    let chunks = ["§", "§4.", "🪐", "USC", "法", "第", "条の", "第八条", "３", "三", "12", "（", "」",
+                  "　", " ", "\r", "\n", "–", "á", "　|", "附 則", "本則", "附則", "ノ", "第１条の二",
+                  "及び", "分の一", "99 U. S. C. ", "§ 1 of title ", "of the Code", "（令和元年法律第七号）"]
     let text = "第十条　🪐\r\n§1. Sky\n"
     for _ in 0..40 { text.push(chunks[t.pick(chunks.len())]) }
     let enc: heme.Encoding = match seed % 3 { 0 => .Utf16, 1 => .Utf8, _ => .Utf32 }

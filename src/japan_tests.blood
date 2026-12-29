@@ -35,3 +35,65 @@ test "An act ending in 基本法 stays qualified and an ordinary の一部 stays
     assert hit.id == "5"
     assert hit.end == "草稿基本法第五条".len()
 }
+
+test "A katakana branch is a distinct article, while a fraction is prose" {
+    let text = "第十三条ノ二　観測地図を保管する。"
+    let .Some(head) = article(text, 0, 0) else { assert false; return }
+    assert head.heading
+    assert head.id == "13-2"
+    assert text[..head.end] == "第十三条ノ二"
+    for phrase in ["第一条の三分の一", "第一条ノ三分ノ一", "第一条の３分の２", "第一条の三分の二以上"] {
+        let .Some(item) = article(phrase, 0, 0) else { assert false; return }
+        assert item.id == "1"
+        assert phrase[..item.end] == "第一条"
+    }
+    let draft = scan(sample("jplaw", "第十三条ノ二　星図。\n第１３条の２　空。\n第十三条　夜。", .Utf16))
+    assert draft.headings.len() == 3
+    assert draft.entries[0].key == draft.entries[1].key
+    assert draft.entries[0].key != draft.entries[2].key
+    assert duplicates(draft).len() == 1
+}
+
+test "Act names end at conjunctions and survive law numbers, particles and named supplements" {
+    for prefix in ["観測法第七条及び星図法", "観測法と星図法", "観測法又は星図法",
+                   "星図法（明治二十九年法律第八十九号）", "星図法(令和元年法律第９９号)",
+                   "星図法の", "「星図法」の", "星図法（平成８年法律第７号）の", "星図法附則"] {
+        let .Some(hit) = article("${prefix}第一条", prefix.len(), 0) else { assert false; return }
+        assert hit.scope == "JP:星図法"
+    }
+    assert article("星図法（注記）第一条", "星図法（注記）".len(), 0).is_none()
+}
+
+test "A list follows its act until a new qualification or sentence boundary" {
+    let text = "法令名：観測法\n第一条　空。\n第二条　星。\n星図法第一条及び第二条、第三条又は第四条。第二条を用いる。"
+    let parsed = scan(sample("jplaw", text, .Utf16))
+    assert parsed.entries.len() == 7
+    assert parsed.entries[2].key == "JP:星図法#1"
+    assert parsed.entries[3].key == "JP:星図法#2"
+    assert parsed.entries[4].key == "JP:星図法#3"
+    assert parsed.entries[5].key == "JP:星図法#4"
+    assert parsed.entries[6].key == "JP:観測法#2"
+}
+
+test "A cited act cannot fall back to identically numbered local articles while closed" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let body = "法令名：観測法\n第一条　空。\n第二条　星。\n星図法第一条及び第二条\n星図法（明治二十九年法律第八十九号）第一条\n星図法の第一条"
+    let _ = s.handle(opened("a", "jplaw", body))?
+    let positions = [
+        heme.Position { line: 3, character: 3 }, heme.Position { line: 3, character: 8 },
+        heme.Position { line: 4, character: heme.utf16_len("星図法（明治二十九年法律第八十九号）") },
+        heme.Position { line: 5, character: 4 }
+    ]
+    for p in positions {
+        assert s.handle(query("definition", p.line, p.character))?[0].to_str()?.contains(r#""result":null"#)
+    }
+    let _ = s.handle(opened("b", "jplaw", "法令名：星図法\n第一条　別の空。\n第二条　別の星。"))?
+    for p in positions {
+        let hits = locations_in(s.handle(query("definition", p.line, p.character))?)?
+        assert hits.len() == 1
+        assert hits[0].uri == "file:///b"
+    }
+    assert locations_in(s.handle(query("references", 1, 1))?)?.len() == 1
+}

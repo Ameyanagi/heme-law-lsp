@@ -1,0 +1,113 @@
+namespace lawls
+
+priv const BLOCKS: str = "法令名：星図法\n第一条　本文。\n附則第一条を参照。\n附則第二条を参照。\n　附　則\n第一条　初回。\n第二条　追加。\n第一条を参照。\n附則第一条を参照。\n附 則　（令和八年法律第九十九号）　抄\n第一条　後日。\n第1条を参照。\n本則第一条を参照。\n附則第二条を参照。"
+
+test "Supplementary blocks restart numbering while preserving actual duplicate warnings" {
+    let normal = scan(sample("jplaw", BLOCKS, .Utf16))
+    assert normal.headings.len() == 4
+    assert duplicates(normal).is_empty()
+    let draft = scan(sample("jplaw", "$BLOCKS\n第１条　重複。\n附則\n第一条　最後。", .Utf16))
+    let warnings = duplicates(draft)
+    assert warnings.len() == 1
+    assert warnings[0].range.start.line == 14
+    assert warnings[0].message.contains("line 11")
+}
+
+test "A supplement citation cannot select a main article or an unrelated amendment" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let opened_doc = s.handle(opened("a", "jplaw", BLOCKS))?
+    assert warnings_in(opened_doc, "a")?.is_empty()
+    for item in [(3u64, 2u64, 6u64), (7, 0, 5), (8, 2, 5), (11, 0, 10), (12, 2, 1)] {
+        let matches = locations_in(s.handle(query("definition", item.0, item.1))?)?
+        assert matches.len() == 1
+        assert matches[0].range.start.line == item.2
+    }
+    for number in [2u64, 13] {
+        assert s.handle(query("definition", number, 2))?[0].to_str()?.contains(r#""result":null"#)
+        assert s.handle(query("references", number, 2))?[0].to_str()?.contains(r#""result":null"#)
+    }
+    assert s.handle(query("hover", 2, 2))?[0].to_str()?.contains("supplementary")
+    assert s.handle(query("hover", 7, 0))?[0].to_str()?.contains("初回。")
+    assert s.handle(query("hover", 11, 1))?[0].to_str()?.contains("後日。")
+    let main = locations_in(s.handle(query("references", 1, 0))?)?
+    assert main.len() == 2
+    assert main[1].range.start.line == 12
+    let first = locations_in(s.handle(query("references", 5, 0))?)?
+    assert first.len() == 3
+    assert first[1].range.start.line == 7
+    assert first[2].range.start.line == 8
+    let second = locations_in(s.handle(query("references", 10, 0))?)?
+    assert second.len() == 2
+    assert second[1].range.start.line == 11
+}
+
+test "Act-qualified supplements resolve only when a single open target exists" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "jplaw", "法令名：星舟法\n第一条　自分。\n星図法附則第一条を参照。\n附則\n第一条　自分の附則。"))?
+    let query_text = query("definition", 2, 5)
+    assert s.handle(query_text)?[0].to_str()?.contains(r#""result":null"#)
+    let _ = s.handle(opened("b", "jplaw", "法令名：星図法\n第一条　他の法律。"))?
+    assert s.handle(query_text)?[0].to_str()?.contains(r#""result":null"#)
+    let _ = s.handle(replace_draft("b", 2, "法令名：星図法\n第一条　他の法律。\n附　則\n第一条　初回。"))?
+    let found = locations_in(s.handle(query_text)?)?
+    assert found.len() == 1
+    assert found[0].uri == "file:///b"
+    assert found[0].range.start.line == 3
+    let extra = s.handle(opened("c", "jplaw", "法令名：星図法\n附則（令和元年法律第八十号）\n第１条　別の附則。"))?
+    assert warnings_in(extra, "c")?.is_empty()
+    assert s.handle(query_text)?[0].to_str()?.contains(r#""result":null"#)
+    let _ = s.handle(CLOSE)?
+    assert locations_in(s.handle(query_text)?)?[0].uri == "file:///c"
+}
+
+test "Supplement headings never create a cross-document conflict with a main-body heading" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "jplaw", "法令名：星図法\n第一条　本文。\n附則第一条を参照。"))?
+    let extra = s.handle(opened("b", "jplaw", "法令名：星図法\n附則\n第一条　追加。"))?
+    assert extra.len() == 1
+    assert warnings_in(extra, "b")?.is_empty()
+    let only = locations_in(s.handle(query("definition", 2, 2))?)?
+    assert only.len() == 1
+    assert only[0].uri == "file:///b"
+}
+
+test "Outline groups each supplement under its own marker without spilling into the previous range" {
+    let s = server()
+    let caps = r#"{"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":true}}}"#
+    let _ = s.handle(INIT.replace("{}", caps))?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "jplaw", BLOCKS))?
+    let result = s.handle(query("documentSymbol", 0, 0))?
+    let symbols = std.json.Cursor.new(result[0]).field("result")?.decode<Vec<heme.DocumentSymbol>>()?
+    assert symbols.len() == 3
+    assert symbols[0].range.end.line == 3
+    assert symbols[1].kind == .Namespace
+    assert symbols[1].name == "附　則"
+    assert symbols[1].children.len() == 2
+    assert symbols[1].children[0].selection_range.start.line == 5
+    assert symbols[1].children[1].range.end.line == 8
+    assert symbols[1].range.end.line == 8
+    assert symbols[2].selection_range.start.line == 9
+    assert symbols[2].selection_range.end.character == 3
+    assert symbols[2].children.len() == 1
+    assert symbols[2].range.contains_range(symbols[2].children[0].range)
+}
+
+test "Ordinary 附則 references and sentences are not block headings" {
+    for phrase in ["附則（令和八年法律第九十九号）第一条", "附則（注記) 抄", "附則（注記　抄"] {
+        assert supplement_label_end(phrase, 0).is_none()
+    }
+    let text = "第一条　空。\n附則第一条を参照。\n附則　第一条を参照。\n附則の説明。\n附則\n第１条　追加。\n附　 則（草稿）\n第一条　次。"
+    let outline = scan(sample("jplaw", text, .Utf16))
+    assert outline.supplements.len() == 2
+    assert outline.supplements[0] == 4
+    assert outline.supplements[1] == 6
+    assert outline.entries[1].part is .UnspecifiedSupplement
+    assert outline.entries[2].part is .UnspecifiedSupplement
+}

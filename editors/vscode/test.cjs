@@ -71,14 +71,22 @@ async function append(doc, suffix) {
   assert.ok(await vscode.workspace.applyEdit(edit))
 }
 
-async function complete(doc, prefix, expected) {
-  await append(doc, '🪐 ' + prefix)
-  const cursor = doc.positionAt(doc.getText().length)
+// Apply the provider's exact edit inside VS Code and check the entire
+// document, including the suffix after a cursor in the middle of a token.
+async function complete(doc, before, after, expected, keep = '') {
+  await append(doc, '\n🪐 ' + before + after)
+  const original = doc.getText()
+  const cursor = doc.positionAt(original.length - after.length)
   const result = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, cursor)
   const item = result.items.find(i => i.label === expected)
   assert.ok(item, `No completion for ${expected}`)
-  assert.equal(doc.getText(item.range), prefix)
+  const replaced = item.range?.replacing || item.range
+  assert.equal(doc.getText(replaced), before + after.slice(0, after.length - keep.length))
   assert.equal(item.insertText, expected)
+  const edit = new vscode.WorkspaceEdit()
+  edit.replace(doc.uri, replaced, item.insertText)
+  assert.ok(await vscode.workspace.applyEdit(edit))
+  assert.equal(doc.getText(), original.slice(0, -before.length - after.length) + expected + keep)
 }
 
 exports.run = async function () {
@@ -103,6 +111,7 @@ exports.run = async function () {
   const station = await open('station.uslaw', 'uslaw')
   const jp = first === 'jplaw' ? initial : await open('chart.jplaw', 'jplaw')
   const lantern = await open('lantern.jplaw', 'jplaw')
+  const supplements = await open('supplements.jplaw', 'jplaw')
 
   await definition(us, '§ 102a-2(a)(1)', us, '§ 102a–2')
   await definition(us, '98 U.S.C. § 101', station, '§ 101')
@@ -114,6 +123,18 @@ exports.run = async function () {
   await references(jp, '第十二条の二', lantern, '第十二条の二')
   await outline(us, ['§ 101', '§ 102a–2'])
   await outline(jp, ['第一条', '第十二条の二'])
+  await definition(station, '99 U. S. C. § 101', us, '§ 101')
+  assert.equal((await ask('Definition', station, '§ 101 stays')).length, 0)
+  await definition(supplements, '第十二条ノ二を', jp, '第十二条の二')
+  await definition(supplements, '第１３条の２と', supplements, '第十三条ノ二')
+  await hover(supplements, '第二条', '試験用の地図')
+  await hover(supplements, '第１条', '二回目の観測')
+  assert.equal((await ask('Definition', supplements, '第一条の番号')).length, 0)
+  const groups = await ask('DocumentSymbol', supplements)
+  assert.deepEqual(groups.map(s => s.name), ['第一条', '第十三条ノ二', '附　則', '附 則'])
+  assert.deepEqual(groups[2].children.map(s => s.name), ['第一条', '第二条'])
+  assert.deepEqual(groups[3].children.map(s => s.name), ['第一条'])
+  await diagnostics(supplements)
 
   await replace(station, 'Title 98', 'Title 99')
   await diagnostics(station, 'ambiguous-heading')
@@ -130,8 +151,10 @@ exports.run = async function () {
   await replace(jp, '第１２条の２　重複。', '第十三条　追加。')
   await diagnostics(jp)
   await outline(jp, ['第一条', '第十二条の二', '第十三条'])
-  await complete(us, '§ 10', '§ 102a–2')
-  await complete(jp, '第１２条の', '第十二条の二')
+  await complete(us, '§ 10', '', '§ 102a–2')
+  await complete(us, '§ 1', '01(a)(2).', '§ 102a–2', '(a)(2).')
+  await complete(jp, '第１２条の', '', '第十二条の二')
+  await complete(jp, '第１２', '条の２第一項に従う。', '第十二条の二', '第一項に従う。')
   assert.equal(vscode.workspace.isTrusted, false)
   console.log('Heme Law passed US and Japanese navigation, outline, completion and live diagnostics in Restricted Mode')
 }

@@ -7,6 +7,20 @@ priv struct Citation {
     id: str
     scope: str = ""
     heading: bool = false
+    selector: Selector = .Main
+}
+
+// The parser cannot choose a block until the scanner supplies the current
+// document, the surrounding block and any preceding item in a citation list.
+@derive(Copy, Eq)
+priv enum Selector { Inherit, Main, Supplement }
+
+@derive(Copy, Eq)
+priv enum Part { Main, Supplement { index: u64 }, UnspecifiedSupplement }
+
+priv struct Authority {
+    scope: str = ""
+    selector: Selector = .Inherit
 }
 
 priv fn blank(c: u32) -> bool {
@@ -42,6 +56,7 @@ priv struct Entry {
     key: str
     range: heme.Range
     heading: Option<Heading> = .None
+    part: Part = .Main
 }
 
 priv struct Outline {
@@ -49,6 +64,27 @@ priv struct Outline {
     entries: Vec<Entry> = []
     headings: Vec<u64> = []
     shared_keys: Set<str> = Set.new<str>()
+    supplements: Vec<u64> = []
+}
+
+priv struct Target {
+    scope: str
+    part: Part
+}
+
+priv fn target(scope: str, selector: Selector, local: str, block: u64, prior: Option<view Entry>) -> Target {
+    if selector is .Inherit && prior is .Some(e) {
+        if (try e.key.rfind("#")) is .Ok(split) {
+            return Target { scope: e.key[..split].clone(), part: e.part }
+        }
+    }
+    let part: Part = match selector {
+        .Supplement if block == 0 || !scope.is_empty() => .UnspecifiedSupplement,
+        .Main => .Main,
+        _ if block > 0 => .Supplement(block),
+        _ => .Main,
+    }
+    Target { scope: if scope.is_empty() { local.clone() } else { scope.clone() }, part }
 }
 
 priv fn excerpt(text: str) -> view str from { text } {
@@ -97,14 +133,17 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
         let start = heme.Position { line: number, character: column }
         column += enc.units(line[at..hit.end])
         let end = heme.Position { line: number, character: column }
-        let scope = if hit.scope.is_empty() { outline.scope } else { hit.scope }
-        let key = "$scope#${hit.id}"
-        let entry = Entry { key, range: heme.Range { start, end } }
+        let prior: Option<view Entry> = if jp && prev > 0 && list_join(line[prev..at]) {
+            outline.entries.get_view(outline.entries.len() - 1)
+        } else { .None }
+        let owner = target(hit.scope, hit.selector, outline.scope, outline.supplements.len(), prior)
+        let key = "${owner.scope}#${hit.id}"
+        let entry = Entry { key, part: owner.part, range: heme.Range { start, end } }
         if hit.heading {
             let detail = caption(doc, number, line, hit.end)
             entry.heading = .Some(Heading { label: line[at..hit.end].clone(), detail })
             outline.headings.push(outline.entries.len())
-            if !outline.scope.is_empty() { let _ = outline.shared_keys.insert(entry.key.clone()) }
+            if entry.part is .Main && !outline.scope.is_empty() { let _ = outline.shared_keys.insert(entry.key.clone()) }
         }
         outline.entries.push(move entry)
         at = hit.end
@@ -129,6 +168,10 @@ priv fn scan(doc: heme.Document) -> Outline {
             }
             if !outline.scope.is_empty() { continue }
         }
+        if doc.language_id() == "jplaw" && supplement_label_end(line, lead).is_some() {
+            outline.supplements.push(number)
+            continue
+        }
         scan_line(mut outline, doc, number, line, lead)
     }
     outline
@@ -144,8 +187,13 @@ priv fn entry_at(outline: Outline, pos: heme.Position) -> Option<view Entry> fro
 priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {
     let problems: Vec<heme.Diagnostic> = []
     let first = Map.new<str, u64>()
+    let part = Part.Main
     for i in outline.headings {
         let e = outline.entries[i]
+        if part != e.part {
+            first.clear()
+            part = e.part
+        }
         if first.get_view(e.key) is .Some(line) {
             problems.push(heme.Diagnostic {
                 range: e.range, severity: .Warning, source: .Some("lawls"), code: .Some("duplicate-heading")

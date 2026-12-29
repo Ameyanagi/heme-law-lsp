@@ -7,7 +7,7 @@ one local server for `.uslaw` and `.jplaw` files.
 
 The server reads editor snapshots over standard I/O. It has no filesystem or
 network capability. Hovers show excerpts from your drafts. This tool does
-not retrieve legislation, verify citations or provide legal advice. All four
+not retrieve legislation, verify citations or provide legal advice. All
 [sample documents](samples/) are fictional.
 
 ## Try it in VS Code
@@ -41,6 +41,10 @@ Its executable and working directory are fixed inside the extension.
    works after a partial citation such as `第１２条の`.
 4. Add `第１２条の２　重複。` to the chart. The Problems panel flags the
    duplicate number. Undo the edit to clear it.
+5. In [supplements.jplaw](samples/supplements.jplaw), expand the two
+   supplementary blocks in Outline. Hover over `第一条` in `附則第一条`
+   above the blocks. Both supplements contain that number. Try **F12**
+   on `第二条` in `附則第二条` to reach its unique heading.
 
 ## Write a draft
 
@@ -67,17 +71,37 @@ is optional for navigation within a single document.
   `（見出し）` line supplies the caption. ASCII, full-width and common kanji
   numerals through `万` normalize to positive numbers of up to eight digits.
   Repeated branches such as `第十条の二の三` keep their own identity.
+  `第十三条ノ二` and `第１３条の２` match. A fraction such as `の三分の一`
+  stays outside the number.
   Paragraph and item numbers navigate to their containing article.
   Put act names containing particles or punctuation in `「」` for exact matching.
+  A recognized law number between the name and the article, as in
+  `星舟法（令和八年法律第九十九号）第十二条ノ二`, is skipped. The name
+  selects the draft. The number and date do not select an edition.
+  Within one line, `星灯法第一条及び第二条` carries the name across
+  the conjunction. A new name or a sentence break ends that association.
 - Unqualified references stay in the same file without a header. Otherwise
   they can reach any open file with the same title number or exact act name.
   Explicit citations can reach a named draft from an unnamed file. Leave all
   relevant drafts open. Missing targets stay silent because excerpts are common.
-- Repeated headings in one file produce a warning. When multiple named drafts
-  define the same number, each gets an informational notice. Definition lists
-  every candidate. References group uses by the number and scope, without
-  choosing an edition. Editing, closing or invalidating a draft refreshes
-  affected diagnostics.
+- Repeated headings in one numbering sequence produce a warning. When multiple
+  named drafts define the same main-body number, each gets an informational
+  notice. Definition lists every candidate. References group uses by the
+  number and scope, without choosing an edition. Editing, closing or
+  invalidating a draft refreshes affected diagnostics.
+
+### Japanese supplementary provisions
+
+Begin a new supplementary block with a separate `附則` or `附　則` line.
+An optional date or label can follow in parentheses, including a final `抄`.
+Each block starts its own numbering sequence, even when several open drafts
+name the same act. A line beginning `附則第一条` is a citation.
+
+Inside a block, `第一条` and `附則第一条` refer only to that block.
+Use `本則第一条` for the main text. Outside a block, `附則第一条` or
+`星灯法附則第一条` can navigate only if a single matching supplementary
+heading is open. Ambiguous numbers are omitted from suggestions. Hover
+reports the ambiguity and navigation leaves the choice unresolved.
 
 ### Scope and sources
 
@@ -86,7 +110,8 @@ acts in one file, section lists and ranges, ambiguous prose, relative forms
 such as `前条`, unrecognized law names, state law and regulations can be
 missed or misread. There is no edition history or lookup outside the open
 documents. Suggestions use the original heading spelling and show up to
-100 distinct numbers at once.
+100 distinct numbers at once. Completing inside a citation replaces its
+whole identifier while preserving a following pinpoint, paragraph or item.
 
 The [Office of the Law Revision Counsel's detailed guide](https://uscode.house.gov/detailed_guide.html)
 describes title and section organization, bracketed citations and references
@@ -96,7 +121,10 @@ illustrates the US heading format. The Supreme Court's
 shows spaced initials. [GovInfo's CFR title 5](https://www.govinfo.gov/content/pkg/CFR-2026-title5-vol1/xhtml/CFR-2026-title5-vol1.html)
 illustrates why a title and section number alone can be ambiguous.
 Japan's [e-Gov Civil Code display](https://laws.e-gov.go.jp/law/129AC0000000089?occasion_date=20250401)
-illustrates article captions, kanji numbers and branches. These are format
+illustrates article captions, kanji numbers and branches. Its
+[historical text](https://laws.e-gov.go.jp/law/129AC0000000089?occasion_date=20180905)
+includes `ノ` in branch references. The [e-Gov guide to statutory structure](https://laws.e-gov.go.jp/docs/law-data-basic/8ebd8bc-law-structure-and-xml/)
+distinguishes the main body and supplementary provisions. These are format
 references. The extension distributes no statutory text.
 
 ## Development and tests
@@ -117,8 +145,10 @@ logic and sibling unit tests live in [src/](src/) in Blood.
 ```sh
 blood check --frozen
 blood test --frozen
+blood test --frozen --release
 blood test --frozen --asan
-blood test --frozen -k 'Partial citations' --fuzz 1024
+blood test --frozen --ubsan
+blood test --frozen -k 'Partial citations' -k 'Completion ranges' --fuzz 1024
 blood lint --frozen
 scripts/test-vscode.sh
 scripts/package-vsix.sh
@@ -140,8 +170,8 @@ remains in Restricted Mode.
 Heme applies incremental changes in order and negotiates UTF-8, UTF-16 or
 UTF-32 positions. The service rebuilds the changed document's index and
 only refreshes peers when its set of shared headings changes. The removal
-callback clears stale conflicts on close or loss of synchronization. Three framework
-additions would simplify this server.
+callback clears stale conflicts on close or loss of synchronization.
+Three framework additions would simplify this server.
 
 - Expose the edited line spans alongside the committed snapshot to reuse
   unaffected entries in long drafts.
