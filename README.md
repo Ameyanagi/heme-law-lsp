@@ -58,7 +58,11 @@ is optional for navigation within a single document.
 
 - US headings require a period, whitespace and a caption. Letter suffixes
   retain case. Hyphens and en dashes match in section numbers. A pinpoint
-  such as `(a)(1)` navigates to its containing section.
+  such as `(a)(1)` navigates to its containing section. Spaced initials
+  (`98 U. S. C. § 101`), `98 U.S. Code § 101` and `98 U.S.C. Sec. 101`
+  also work. Prefer a title number or a clear lead-in such as `See § 101`.
+  The scanner skips unfamiliar sources immediately before a section sign
+  and citations to appendices, dated editions before the sign and regulations.
 - Japanese headings require whitespace before the body. A preceding
   `（見出し）` line supplies the caption. ASCII, full-width and common kanji
   numerals through `万` normalize to positive numbers of up to eight digits.
@@ -87,7 +91,11 @@ documents. Suggestions use the original heading spelling and show up to
 The [Office of the Law Revision Counsel's detailed guide](https://uscode.house.gov/detailed_guide.html)
 describes title and section organization, bracketed citations and references
 to other titles. Its [section display](https://uscode.house.gov/us/usc/119-154/t2/s285/)
-illustrates the US heading format. Japan's [e-Gov Civil Code display](https://laws.e-gov.go.jp/law/129AC0000000089?occasion_date=20250401)
+illustrates the US heading format. The Supreme Court's
+[Lindke opinion](https://www.supremecourt.gov/opinions/23pdf/601us1r08_a8cf.pdf#page=8)
+shows spaced initials. [GovInfo's CFR title 5](https://www.govinfo.gov/content/pkg/CFR-2026-title5-vol1/xhtml/CFR-2026-title5-vol1.html)
+illustrates why a title and section number alone can be ambiguous.
+Japan's [e-Gov Civil Code display](https://laws.e-gov.go.jp/law/129AC0000000089?occasion_date=20250401)
 illustrates article captions, kanji numbers and branches. These are format
 references. The extension distributes no statutory text.
 
