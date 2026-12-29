@@ -26,7 +26,9 @@ The script checks the Blood dependency lock, builds the native server,
 installs the locked client dependencies and creates a local Linux x64 VSIX.
 The build needs network access on a cold cache. The installed extension
 uses its bundled executable and works offline. It only selects local files
-in the two draft languages and requires a trusted workspace.
+in the two draft languages and supports
+[Restricted Mode](https://code.visualstudio.com/api/extension-guides/workspace-trust).
+Its executable and working directory are fixed inside the extension.
 
 1. In [observatory.uslaw](samples/observatory.uslaw), hover over
    `§ 102a-2(a)(1)` after the planet emoji. Press **F12** on
@@ -118,8 +120,12 @@ scripts/test-vscode.sh dist/heme-law-linux-x64.vsix
 The editor tests use a temporary VS Code profile and disposable copies of
 the samples. They require GNU `timeout`, `xvfb-run` with `xauth` on headless
 Linux and `unzip` for the VSIX test. Set `VSCODE_BIN` to a local Code
-executable if `code` is absent from PATH. The VSIX test unpacks the archive,
-checks the executable against the build and runs the same editor suite.
+executable if `code` is absent from PATH. The VSIX test puts the unpacked
+extension in the disposable profile's extensions directory, checks the
+executable against the build and runs it as an installed extension.
+A separate test driver with just a manifest gets the development path. Both runs
+verify automatic activation on a draft and check that the workspace
+remains in Restricted Mode.
 
 ### Heme feedback
 

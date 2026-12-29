@@ -82,8 +82,13 @@ async function complete(doc, prefix, expected) {
 }
 
 exports.run = async function () {
+  assert.equal(vscode.workspace.workspaceFolders?.[0].uri.fsPath, process.env.LAWLS_TEST_FILES)
+  assert.equal(vscode.workspace.isTrusted, false, 'exercise the extension in Restricted Mode')
   const ext = vscode.extensions.getExtension('heme-local.heme-law')
+  assert.ok(ext, 'the isolated profile must discover Heme Law')
   assert.equal(ext.extensionPath, process.env.LAWLS_TEST_EXTENSION)
+  assert.equal(ext.packageJSON.capabilities?.untrustedWorkspaces?.supported, true)
+  assert.deepEqual(ext.packageJSON.activationEvents, ['onLanguage:uslaw', 'onLanguage:jplaw'])
   await open('notes.txt', 'plaintext')
   assert.equal(ext.isActive, false)
   const first = process.env.LAWLS_FIRST_LANGUAGE
@@ -127,5 +132,6 @@ exports.run = async function () {
   await outline(jp, ['第一条', '第十二条の二', '第十三条'])
   await complete(us, '§ 10', '§ 102a–2')
   await complete(jp, '第１２条の', '第十二条の二')
-  console.log('Heme Law passed US and Japanese navigation, outline, completion and live diagnostics')
+  assert.equal(vscode.workspace.isTrusted, false)
+  console.log('Heme Law passed US and Japanese navigation, outline, completion and live diagnostics in Restricted Mode')
 }

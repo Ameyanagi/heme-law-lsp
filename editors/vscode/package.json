@@ -20,7 +20,8 @@
       "supported": true
     },
     "virtualWorkspaces": {
-      "supported": false
+      "supported": false,
+      "description": "Heme Law uses a local executable and local draft files."
     }
   },
   "contributes": {
