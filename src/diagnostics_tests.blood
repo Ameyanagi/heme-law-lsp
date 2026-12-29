@@ -1,0 +1,46 @@
+namespace lawls
+
+priv fn replace_draft(file: str, version: u64, text: str) -> str {
+    let edit = r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///FILE","version":VERSION},"contentChanges":[{"text":TEXT}]}}"#
+    edit.replace("FILE", file).replace("VERSION", "$version").replace("TEXT", std.json.encode(text))
+}
+
+test "Body edits reuse shared heading information and publish only the changed document" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "jplaw", "法令名：星図法\n第一条　地図。\n第二条　夜空。"))?
+    let _ = s.handle(opened("b", "jplaw", "法令名：星図法\n第一条　同じ番号。"))?
+    let _ = s.handle(opened("c", "jplaw", "法令名：星図法\n第三条　離れた条。"))?
+    let partial = r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///a","version":2},"contentChanges":[{"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":6}},"text":"観測地図"}]}}"#
+    let update = s.handle(partial)?
+    assert update.len() == 1
+    let problems = warnings_in(update, "a")?
+    assert problems.len() == 1
+    assert problems[0].code == .Some("ambiguous-heading")
+    assert std.json.Cursor.new(update[0]).field("params")?.field("version")?.as_u64()? == 2
+
+    let rewritten = s.handle(replace_draft("a", 3, "法令名：星図法\n第二条　夜空。\n\n第１条　星。\n第2条　重複。"))?
+    assert rewritten.len() == 1
+    let next = warnings_in(rewritten, "a")?
+    assert next.len() == 2
+    assert next[0].code == .Some("duplicate-heading")
+    assert next[1].code == .Some("ambiguous-heading")
+    assert next[1].range.start.line == 3
+    let fixed = s.handle(replace_draft("a", 4, "法令名：星図法\n第２条　夜空。"))?
+    assert warnings_in(fixed, "b")?.is_empty()
+    assert warnings_in(fixed, "a")?.is_empty()
+    assert s.handle(replace_draft("a", 5, "法令名：星図法\n第二条　草稿。"))?.len() == 1
+}
+
+test "Opening an excerpt with only references leaves peer diagnostics unchanged" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "uslaw", "Title 99\n§ 1. Sky"))?
+    let notes = s.handle(opened("b", "uslaw", "Title 99\nSee § 1."))?
+    assert notes.len() == 1
+    assert warnings_in(notes, "b")?.is_empty()
+    assert locations_in(s.handle(query("references", 1, 0))?)?.len() == 2
+    assert s.handle(CLOSE)?.len() == 1
+}

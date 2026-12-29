@@ -48,6 +48,7 @@ priv struct Outline {
     scope: str = ""
     entries: Vec<Entry> = []
     headings: Vec<u64> = []
+    shared_keys: Set<str> = Set.new<str>()
 }
 
 priv fn excerpt(text: str) -> view str from { text } {
@@ -103,6 +104,7 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
             let detail = caption(doc, number, line, hit.end)
             entry.heading = .Some(Heading { label: line[at..hit.end].clone(), detail })
             outline.headings.push(outline.entries.len())
+            if !outline.scope.is_empty() { let _ = outline.shared_keys.insert(entry.key.clone()) }
         }
         outline.entries.push(move entry)
         at = hit.end

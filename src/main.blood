@@ -2,6 +2,7 @@ namespace lawls
 
 priv struct Library {
     files: Map<str, Outline> = Map.new<str, Outline>()
+    conflicts: Map<str, Set<str>> = Map.new<str, Set<str>>()
 }
 
 priv fn selected(library: Library, ctx: heme.Context, pos: heme.Position) -> Option<view Entry> from { library } {

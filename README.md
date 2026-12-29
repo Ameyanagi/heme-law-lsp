@@ -131,7 +131,8 @@ remains in Restricted Mode.
 
 Heme applies incremental changes in order and negotiates UTF-8, UTF-16 or
 UTF-32 positions. The service rebuilds the changed document's index and
-uses the removal callback to update related open drafts. Three framework
+only refreshes peers when its set of shared headings changes. The removal
+callback clears stale conflicts on close or loss of synchronization. Three framework
 additions would simplify this server.
 
 - Expose the edited line spans alongside the committed snapshot to reuse

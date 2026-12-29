@@ -1,34 +1,32 @@
 namespace lawls
 
-// Collect only the keys shared by distinct drafts. Repeated headings
-// inside a single draft get a separate, more specific warning.
-priv fn conflicts(library: Library, scope: str) -> Set<str> {
-    let owners = Map.new<str, u64>()
+// A repeated number inside one file matters to that file's diagnostics.
+// Peers care only whether a given number is defined at least once.
+priv fn same_keys(a: Set<str>, b: Set<str>) -> bool {
+    if a.len() != b.len() { return false }
+    for key in a.items_view() {
+        if !b.contains(key) { return false }
+    }
+    true
+}
+
+priv fn conflicting_keys(library: Library, scope: str) -> Set<str> {
+    let seen = Set.new<str>()
     let shared = Set.new<str>()
-    if scope.is_empty() || library.files.len() < 2 { return shared }
-    for i in 0..library.files.len() {
-        let outline = library.files.values_view()[i]
+    if library.files.len() < 2 { return shared }
+    for outline in library.files.values_view() {
         if outline.scope != scope { continue }
-        for j in outline.headings {
-            let e = outline.entries[j]
-            if owners.get_view(e.key) is .Some(previous) {
-                if previous != i { let _ = shared.insert(e.key.clone()) }
-            } else {
-                owners.insert(e.key.clone(), i)
-            }
+        for key in outline.shared_keys.items_view() {
+            if !seen.insert(key.clone()) { let _ = shared.insert(key.clone()) }
         }
     }
     shared
 }
 
-priv fn refresh(library: Library, workspace: heme.Workspace, scope: str, changed: str, mut client: heme.Client) {
-    let shared = conflicts(library, scope)
-    for uri in library.files.keys_view() {
-        if scope.is_empty() && uri != changed { continue }
-        let .Some(outline) = library.files.get_view(uri) else { continue }
-        if outline.scope != scope { continue }
-        let .Some(doc) = workspace.documents.get(uri) else { continue }
-        let problems = duplicates(outline)
+priv fn publish(library: Library, doc: heme.Document, mut client: heme.Client) {
+    let .Some(outline) = library.files.get_view(doc.uri()) else { return }
+    let problems = duplicates(outline)
+    if library.conflicts.get_view(outline.scope) is .Some(shared) {
         for i in outline.headings {
             let e = outline.entries[i]
             if shared.contains(e.key) {
@@ -38,7 +36,21 @@ priv fn refresh(library: Library, workspace: heme.Workspace, scope: str, changed
                 })
             }
         }
-        client.publish_diagnostics(doc, move problems)
+    }
+    client.publish_diagnostics(doc, move problems)
+}
+
+priv fn refresh(mut library: Library, workspace: heme.Workspace, scope: str, mut client: heme.Client) {
+    let shared = conflicting_keys(library, scope)
+    if shared.is_empty() {
+        let _ = library.conflicts.remove(scope)
+    } else {
+        library.conflicts.insert(scope.clone(), move shared)
+    }
+    for uri in library.files.keys_view() {
+        let .Some(outline) = library.files.get_view(uri) else { continue }
+        if outline.scope != scope { continue }
+        if workspace.documents.get(uri) is .Some(doc) { publish(library, doc, mut client) }
     }
 }
 
@@ -46,16 +58,26 @@ priv fn analyze(mut library: Library, ctx: heme.Context, mut client: heme.Client
     let doc = ctx.document
     let next = scan(doc)
     let scope = next.scope.clone()
-    let previous = library.files.remove(doc.uri())
-    library.files.insert(doc.uri().to_owned(), move next)
-    if previous is .Some(old) && !old.scope.is_empty() && old.scope != scope {
-        refresh(library, ctx.workspace, old.scope, doc.uri(), mut client)
+    let changed = !next.shared_keys.is_empty()
+    let departed = ""
+    if library.files.get_view(doc.uri()) is .Some(old) {
+        if old.scope == scope {
+            changed = !same_keys(old.shared_keys, next.shared_keys)
+        } else if !old.shared_keys.is_empty() {
+            departed = old.scope.clone()
+        }
     }
-    refresh(library, ctx.workspace, scope, doc.uri(), mut client)
+    library.files.insert(doc.uri().to_owned(), move next)
+    if !departed.is_empty() { refresh(mut library, ctx.workspace, departed, mut client) }
+    if changed {
+        refresh(mut library, ctx.workspace, scope, mut client)
+    } else {
+        publish(library, doc, mut client)
+    }
 }
 
 priv fn removed(mut library: Library, workspace: heme.Workspace, uri: str, _reason: heme.Removal,
     mut client: heme.Client) {
     let .Some(old) = library.files.remove(uri) else { return }
-    if !old.scope.is_empty() { refresh(library, workspace, old.scope, uri, mut client) }
+    if !old.shared_keys.is_empty() { refresh(mut library, workspace, old.scope, mut client) }
 }
