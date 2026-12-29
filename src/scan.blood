@@ -178,11 +178,16 @@ priv fn scan(doc: heme.Document) -> Outline {
     outline
 }
 
-priv fn entry_at(outline: Outline, pos: heme.Position) -> Option<view Entry> from { outline } {
+priv enum Selection { Token, Caret }
+
+priv fn entry_at(outline: Outline, pos: heme.Position, mode: Selection) -> Option<view Entry> from { outline } {
     let i = std.slice.partition_point(outline.entries, |entry| { entry.range.end.at_or_before(pos) })
-    let e = outline.entries.get_view(i)?
-    if !e.range.contains(pos) { return .None }
-    .Some(e)
+    if outline.entries.get_view(i) is .Some(e) && e.range.contains(pos) { return .Some(e) }
+    if mode is .Caret && i > 0 {
+        let previous = outline.entries.get_view(i - 1)?
+        if previous.range.touches(pos) { return .Some(previous) }
+    }
+    .None
 }
 
 priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {

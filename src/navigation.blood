@@ -40,31 +40,32 @@ priv fn article_edit_end(line: str, start: u64) -> Option<u64> {
     .Some(at)
 }
 
-priv fn list_predecessor(outline: Outline, doc: heme.Document, point: heme.Position) -> Option<view Entry>
-    from { outline } {
+priv fn list_predecessor(outline: Outline, doc: heme.Document, point: heme.Position,
+    before: str) -> Option<view Entry> from { outline } {
     let i = std.slice.partition_point(outline.entries, |entry| { entry.range.end.at_or_before(point) })
     if i == 0 { return .None }
     let prior = outline.entries.get_view(i - 1)?
     if prior.range.end.line != point.line { return .None }
-    let a = doc.offset_at(prior.range.end)?
-    let b = doc.offset_at(point)?
-    if !list_join(doc.text()[a..b]) { return .None }
+    let start = doc.line_prefix(prior.range.end)?.len()
+    if !list_join(before[start..]) { return .None }
     .Some(prior)
 }
 
-priv fn prefix_at(doc: heme.Document, pos: heme.Position, local: Outline) -> Option<Prefix> {
+// The client position and the borrowed prefix describe the same resolved
+// cursor. Count only the characters on either side of it in the citation.
+priv fn prefix_at(doc: heme.Document, pos: heme.Position, before: view str, local: Outline) -> Option<Prefix> {
     if doc.language_id() != "jplaw" && doc.language_id() != "uslaw" { return .None }
     let line = doc.line(pos.line)?
-    let cursor = doc.line_prefix(pos)?.len()
+    let cursor = before.len()
     let jp = doc.language_id() == "jplaw"
     let marker = if jp { "第" } else { "§" }
-    let .Ok(start) = try line[..cursor].rfind(marker) else { return .None }
-    let rest = line[start + marker.len()..cursor]
-    let point = heme.Position { line: pos.line, character: doc.encoding().units(line[..start]) }
+    let .Ok(start) = try before.rfind(marker) else { return .None }
+    let rest = before[start + marker.len()..]
+    let point = heme.Position { line: pos.line, character: pos.character - doc.encoding().units(before[start..]) }
     let owner = if jp {
         let q = act_before(line[..start])?
         let block = supplement_at(local, pos.line)
-        target(q.scope, q.selector, local.scope, block, list_predecessor(local, doc, point))
+        target(q.scope, q.selector, local.scope, block, list_predecessor(local, doc, point, before[..start]))
     } else {
         target(completion_title(line, start)?, .Main, local.scope, 0, .None)
     }
@@ -97,7 +98,8 @@ priv fn prefix_at(doc: heme.Document, pos: heme.Position, local: Outline) -> Opt
         }
         part.replace("–", "-")
     }
-    let end = heme.Position { line: pos.line, character: doc.encoding().units(line[..std.num.max(stop, cursor)]) }
+    let extra = doc.encoding().units(line[cursor..std.num.max(stop, cursor)])
+    let end = heme.Position { line: pos.line, character: pos.character + extra }
     .Some(Prefix {
         range: heme.Range { start: point, end }, typed: line[start..cursor].clone(), number
         scope: move owner.scope, part: owner.part
@@ -133,7 +135,8 @@ priv fn completion(mut library: Library, ctx: heme.Context, pos: heme.Position,
     _trigger: heme.CompletionTrigger) -> heme.Answer<heme.CompletionList> {
     let doc = ctx.document
     let .Some(local) = library.files.get_view(doc.uri()) else { return .Empty }
-    let .Some(prefix) = prefix_at(doc, pos, local) else { return .Empty }
+    let .Some(before) = ctx.line_prefix(pos) else { return .Empty }
+    let .Some(prefix) = prefix_at(doc, pos, before, local) else { return .Empty }
     // Ask again as a Japanese prefix grows. The editor's literal filter
     // cannot infer that 第１２ and 第十二 refer to the same article.
     let list = heme.CompletionList { items: [], is_incomplete: doc.language_id() == "jplaw" }

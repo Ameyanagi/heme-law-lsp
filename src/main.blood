@@ -5,9 +5,10 @@ priv struct Library {
     conflicts: Map<str, Set<str>> = Map.new<str, Set<str>>()
 }
 
-priv fn selected(library: Library, ctx: heme.Context, pos: heme.Position) -> Option<view Entry> from { library } {
+priv fn selected(library: Library, ctx: heme.Context, pos: heme.Position,
+    mode: Selection) -> Option<view Entry> from { library } {
     let outline = library.files.get_view(ctx.document.uri())?
-    entry_at(outline, pos)
+    entry_at(outline, pos, mode)
 }
 
 priv struct Resolution {
@@ -42,7 +43,7 @@ priv fn candidates(library: Library, source: str, entry: Entry) -> Resolution {
 }
 
 priv fn definition(mut library: Library, ctx: heme.Context, pos: heme.Position) -> heme.Answer<Vec<heme.Location>> {
-    let .Some(entry) = selected(library, ctx, pos) else { return .Empty }
+    let .Some(entry) = selected(library, ctx, pos, .Caret) else { return .Empty }
     let found = candidates(library, ctx.document.uri(), entry)
     if found.locations.is_empty() { return .Empty }
     if entry.part is .UnspecifiedSupplement && found.locations.len() != 1 { return .Empty }
@@ -51,7 +52,7 @@ priv fn definition(mut library: Library, ctx: heme.Context, pos: heme.Position) 
 
 priv fn references(mut library: Library, ctx: heme.Context, pos: heme.Position,
     include: bool) -> heme.Answer<Vec<heme.Location>> {
-    let .Some(entry) = selected(library, ctx, pos) else { return .Empty }
+    let .Some(entry) = selected(library, ctx, pos, .Caret) else { return .Empty }
     let found = candidates(library, ctx.document.uri(), entry)
     if found.locations.is_empty() { return .Empty }
     if entry.part is .UnspecifiedSupplement && found.locations.len() != 1 { return .Empty }
@@ -76,7 +77,7 @@ priv fn references(mut library: Library, ctx: heme.Context, pos: heme.Position,
 
 priv fn heading_text(library: Library, hit: heme.Location) -> Option<str> {
     let outline = library.files.get_view(hit.uri)?
-    let e = entry_at(outline, hit.range.start)?
+    let e = entry_at(outline, hit.range.start, .Token)?
     let .Some(h) = e.heading else { return .None }
     let prefix = if outline.scope.starts_with("US:") {
         "${outline.scope[3..]} U.S.C. "
@@ -88,7 +89,7 @@ priv fn heading_text(library: Library, hit: heme.Location) -> Option<str> {
 }
 
 priv fn hover(mut library: Library, ctx: heme.Context, pos: heme.Position) -> heme.Answer<heme.Hover> {
-    let .Some(entry) = selected(library, ctx, pos) else { return .Empty }
+    let .Some(entry) = selected(library, ctx, pos, .Token) else { return .Empty }
     let found = candidates(library, ctx.document.uri(), entry)
     if found.locations.is_empty() { return .Empty }
     let text = if found.locations.len() == 1 {

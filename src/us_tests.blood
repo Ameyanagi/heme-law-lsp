@@ -44,7 +44,8 @@ test "The whole US line rejects unrecognized sources instead of retrying the sec
         assert scan(draft).entries.is_empty()
         if (try citation.find("§")) is .Ok(sign) {
             let pos = heme.Position { line: 1, character: heme.utf16_len("See ${citation[..sign]}§") }
-            assert prefix_at(draft, pos, scan(draft)).is_none()
+            let .Some(before) = draft.line_prefix(pos) else { assert false; return }
+            assert prefix_at(draft, pos, before, scan(draft)).is_none()
         }
     }
 }

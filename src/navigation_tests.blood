@@ -167,7 +167,7 @@ test "Completion does not consume paragraph markers, fractions or a regulation's
     for item in cases {
         let doc = sample(item.0, item.1, .Utf16)
         let position = heme.Position { line: 0, character: heme.utf16_len(item.2) }
-        assert prefix_at(doc, position, scan(doc)).is_none()
+        assert prefix_at(doc, position, item.2, scan(doc)).is_none()
     }
 }
 
@@ -187,7 +187,8 @@ test "Completion ranges contain the cursor and preserve both neighboring fragmen
     let min = if jp { "第".len() } else { "§".len() }
     let byte = marker.floor_char_boundary(min + t.pick(marker.len() + 1 - min))
     let .Some(position) = doc.position_at(prefix.len() + byte) else { assert false; return }
-    let .Some(part) = prefix_at(doc, position, outline) else { assert false; return }
+    let .Some(before) = doc.line_prefix(position) else { assert false; return }
+    let .Some(part) = prefix_at(doc, position, before, outline) else { assert false; return }
     assert part.range.start.at_or_before(position)
     assert position.at_or_before(part.range.end)
     let replacement = if jp { "第二条" } else { "§ 2" }

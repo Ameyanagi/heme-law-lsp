@@ -35,8 +35,9 @@ test "US scope and the negotiated encoding apply to every citation on a line" {
         assert first.detail == "Test"
         let pos = outline.entries[2].range.start
         assert pos.character == enc.units("🪐 see § 5(a), また ")
-        assert entry_at(outline, pos).is_some()
-        assert entry_at(outline, outline.entries[2].range.end).is_none()
+        assert entry_at(outline, pos, .Token).is_some()
+        assert entry_at(outline, outline.entries[2].range.end, .Token).is_none()
+        assert entry_at(outline, outline.entries[2].range.end, .Caret).is_some()
         assert duplicates(outline).is_empty()
     }
 }

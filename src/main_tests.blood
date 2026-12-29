@@ -120,3 +120,28 @@ test "Invalidation clears peer ambiguity, full refresh restores it, and a second
     assert s.handle(CLOSE)?.is_empty()
     assert s.handle(CLOSE)?.is_empty()
 }
+
+test "Navigation accepts a caret at the citation end while hover stays inside the token" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "uslaw", "§ 123. Night\n🪐 See § 123(a)."))?
+    let end = heme.utf16_len("🪐 See § 123(a)")
+    assert locations_in(s.handle(query("definition", 1, end))?)?[0].range.start.line == 0
+    assert locations_in(s.handle(query("references", 1, end))?)?.len() == 2
+    assert s.handle(query("hover", 1, end))?[0].to_str()?.contains(r#""result":null"#)
+    assert s.handle(query("definition", 1, end + 1))?[0].to_str()?.contains(r#""result":null"#)
+}
+
+test "At touching Japanese citations navigation prefers the article under the caret" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "jplaw", "第一条　星。\n第二条　空。\n第一条第二条"))?
+    for end in [3u64, 6] {
+        let hits = locations_in(s.handle(query("definition", 2, end))?)?
+        assert hits.len() == 1 && hits[0].range.start.line == 1
+        let refs = locations_in(s.handle(query("references", 2, end))?)?
+        assert refs.len() == 2 && refs[1].range.start.character == 3
+    }
+}
