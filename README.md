@@ -1,5 +1,13 @@
 # Heme Law
 
+> **The US and Japanese tools now ship separately.** Choose [Heme US Law](https://github.com/Ameyanagi/heme-us-law-lsp) for `.uslaw` drafts or [Heme JP Law](https://github.com/Ameyanagi/heme-jp-law-lsp) for `.jplaw` drafts. You can install either extension or both.
+>
+> Disable or uninstall `heme-local.heme-law` before installing its successors to avoid duplicate results. Reload VS Code. The language IDs `uslaw` and `jplaw` are unchanged. Existing drafts need no conversion.
+>
+> 米国向けと日本向けの拡張機能を分けました。旧版を無効化してから、必要な方をインストールしてください。両方を併用できます。
+
+## Previous combined version
+
 Navigate **US Code sections** and **Japanese statute articles** in open
 plain-text drafts. `lawls` is an experimental [Heme](https://github.com/Ameyanagi/heme-lsp)
 language server written in Blood. The included VS Code extension launches
