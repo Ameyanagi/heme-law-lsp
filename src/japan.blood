@@ -160,6 +160,22 @@ priv fn act_before(prefix: str) -> Option<Authority> {
     .Some(Authority { selector })
 }
 
+// A bare article may follow punctuation, a paragraph number, a particle
+// or a clear introductory label. An unexplained adjacent noun can name a
+// different document or edition, even when separated by の or a space.
+priv fn local_article_gap(text: str) -> bool {
+    let left = without_particle(trim_end(text))
+    if left.is_empty() { return true }
+    let c = std.text.decode_char(left, left.floor_char_boundary(left.len() - 1)).c
+    if numeric(c) || (c >= 0x3041 && c <= 0x3096) || c >= 0x1f000 { return true }
+    if left.ends_with("参照") || left.ends_with("以下") || left.ends_with("次") { return true }
+    match c {
+        '、' | '，' | ',' | '。' | '：' | ':' | '；' | ';' | '（' | '(' | '「' | '【' |
+        '[' | '・' | '～' | '〜' | 0xfeff => true,
+        _ => false,
+    }
+}
+
 // 本則 and 附則 select a part without cancelling the act in a list.
 // A new act name, 本法 or a sentence boundary ends that association.
 priv fn article_target(scope: str, selector: Selector, local: str, block: u64, trail: Trail) -> Option<Target> {
@@ -180,10 +196,12 @@ priv fn article_target(scope: str, selector: Selector, local: str, block: u64, t
         if list_join(gap) {
             if selector is .Inherit { return .Some(Target { scope: previous.to_owned(), part: e.part }) }
             if previous != local { return .Some(target(previous, selector, local, block)) }
+            return .Some(move ordinary)
         } else if previous != local || (selector is .Inherit && e.part != ordinary.part) {
             return .None
         }
     }
+    if !local_article_gap(rest) { return .None }
     .Some(move ordinary)
 }
 

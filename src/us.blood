@@ -118,7 +118,7 @@ priv fn wrapped_source(doc: heme.Document, number: u64) -> Option<SignSource> {
     }
     let tail = left.floor_char_boundary(left.len() - std.num.min(left.len(), 48))
     let last = std.text.ascii_lower_str(left[tail..].clone())
-    for suffix in ["c.f.r.", "c. f. r.", "cfr", "ucc", "i.r.c.", "u.s.c.", "app.", "act", "code",
+    for suffix in ["c.f.r.", "c. f. r.", "cfr", "ucc", "i.r.c.", "u.s.c.", "u.s.c.a.", "u.s.c.s.", "app.", "act", "code",
                    "regulations", "torts", "manual", "stat.", "law"] {
         if !last.ends_with(suffix) { continue }
         let start = last.len() - suffix.len()
@@ -273,6 +273,9 @@ priv fn section(line: str, start: u64, lead: u64) -> Option<Citation> {
     let tail = spaces(line, end)
     if word || (sign && after_word(line, tail, "of").is_some()) {
         if !title_suffix(line, tail, mut hit) { return .None }
+        // "of this title" alone cannot identify the intended edition.
+        // Apply the same lead-in check as for a local section sign.
+        if word && hit.scope.is_empty() && start > lead && !local_sign(line[..start]) { return .None }
     } else if sign {
         hit.selector = .Inherit
     }

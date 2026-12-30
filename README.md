@@ -69,7 +69,9 @@ is optional for navigation within a single document.
   such as `(a)(1)` navigates to its containing section. Spaced initials
   (`98 U. S. C. § 101`), `98 U.S. Code § 101` and `98 U.S.C. Sec. 101`
   also work. Prefer a title number or a clear lead-in such as `See § 101`.
-  The scanner skips unfamiliar sources immediately before a section sign
+  A reference such as `section 101 of this title` needs a similarly clear
+  lead-in when it occurs mid-sentence. The scanner skips unfamiliar
+  sources immediately before a section sign
   and citations to appendices, dated editions before the sign and regulations.
   In `98 U.S.C. § 101 and § 102`, both signs refer to title 98. A single
   line break may separate a sign from its source or a lead-in such as
@@ -90,6 +92,10 @@ is optional for navigation within a single document.
   such as `若しくは` and `まで及び` can occur between articles.
   `本則` and `附則` change the part. A new name or a sentence break ends
   the association.
+  An unexplained noun before a bare article can indicate another document
+  or edition. The scanner therefore skips forms such as `契約書第一条`
+  and `改正前の第一条`. A local reference after a short label can also
+  be missed. Use punctuation such as `参照：第一条` or name the act explicitly.
 - Unqualified references stay in the same file without a header. Otherwise
   they can reach any open file with the same title number or exact act name.
   Explicit citations can reach a named draft from an unnamed file. Leave all

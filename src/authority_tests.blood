@@ -148,3 +148,32 @@ test "A UTF-8 signature on the first line preserves title, heading and selection
         }
     }
 }
+
+test "An unrecognized instrument or historical Japanese reference stays outside the current draft" {
+    let local = "法令名：観測法\n第一条　今の草稿。\n"
+    for prefix in ["改正前の", "廃止前の", "なお従前の", "旧", "改正前の附則", "旧　", "定款", "契約書",
+                   "本契約", "協定", "覚書", "細則", "告示", "欧州規約", "協定の", "契約書　", "手引書の"] {
+        expect_source("jplaw", "$local${prefix}第一条", "${prefix}第", "", "", .Main)
+        expect_source("jplaw", "$local${prefix}第二条及び第一条", "${prefix}第二条及び第", "", "", .Main)
+    }
+}
+
+test "Clear boundaries and explicit act names keep ordinary Japanese article references working" {
+    let local = "法令名：観測法\n第一条　今の草稿。\n"
+    for prefix in ["", "　", "２　", "🪐 ", "なお、", "規定は", "次の", "参照：", "参照　", "本法の",
+                   "この法律の", "観測法", "「観測法」", "本則", "以下の", "同項により", "旧第一条。"] {
+        expect_source("jplaw", "$local${prefix}第一条", "${prefix}第", "JP:観測法#1", "JP:観測法", .Main)
+    }
+}
+
+test "US references to this title need a clear lead-in or a fresh clause" {
+    for prefix in ["old ", "the former ", "superseded ", "amended ", "the prior ", "Example Manual "] {
+        let doc = sample("uslaw", "Title 99\n§ 101. Light\n${prefix}section 101 of this title.", .Utf16)
+        assert scan(doc).entries.len() == 1
+    }
+    for prefix in ["", "See ", "Pursuant to ", "as provided in ", "The map follows ", "under ", "under this rule, see "] {
+        let doc = sample("uslaw", "Title 99\n${prefix}section 101 of this title.", .Utf16)
+        let indexed = scan(doc)
+        assert indexed.entries.len() == 1 && indexed.entries[0].key == "US:99#101"
+    }
+}
