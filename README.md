@@ -265,6 +265,18 @@ edits and invalidation. The [incremental tests](src/incremental_tests.blood)
 compare the index after each randomized edit with a fresh scan and
 diagnostic messages byte for byte against a server that always rebuilds.
 
+The [four-draft test](src/linked_model_tests.blood) generates small
+Japanese drafts in memory. It keeps the latest diagnostics for each tab
+and checks the counts, document versions and link destinations after
+every open, edit and close. It derives the expected positions from the
+generated layout independently of the scanner. A normal test run uses
+eight seeds with twelve events each. For a longer run covering 196,608
+events across UTF-8, UTF-16 and UTF-32, use the native engine.
+
+```sh
+blood test --frozen --engine native -k 'Four drafts' --seeds 16384
+```
+
 ### Measure edits
 
 Run `blood bench --frozen --samples 21 --warmup-ms 250 --min-ms 60`.
