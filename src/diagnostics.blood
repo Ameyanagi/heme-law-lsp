@@ -90,17 +90,6 @@ priv fn publish(library: Library, doc: heme.Document, mut client: heme.Client) {
     client.publish_diagnostics(doc, move problems)
 }
 
-@derive(std.Json)
-priv struct TextCaps { @std.Json(rename: "textDocument", raw: true) text: str = "{}" }
-
-priv fn links_supported(workspace: heme.Workspace) -> bool {
-    let .Ok(caps) = try workspace.settings.capabilities<TextCaps>() else { return false }
-    let .Ok(publish_cap) = try std.json.Cursor.new(caps.text).field("publishDiagnostics") else { return false }
-    let .Ok(info) = try publish_cap.field("relatedInformation") else { return false }
-    let .Ok(value) = try info.as_bool() else { return false }
-    value
-}
-
 priv fn update_notice(mut library: Library, doc: heme.Document, related: bool) {
     if notice_for(library, doc.uri(), related) is .Some(notice) {
         library.notices.insert(doc.uri().to_owned(), move notice)
@@ -118,7 +107,7 @@ priv fn refresh(mut library: Library, workspace: heme.Workspace, scope: str, mut
     } else {
         library.conflicts.insert(scope.clone(), move shared)
     }
-    let related = links_supported(workspace)
+    let related = client.diagnostic_support().related
     for uri in workspace.documents.uris() {
         let .Some(outline) = library.files.get_view(uri) else { continue }
         if outline.scope != scope { continue }
@@ -133,7 +122,7 @@ priv fn refresh(mut library: Library, workspace: heme.Workspace, scope: str, mut
 priv fn publish_edit(mut library: Library, ctx: heme.Context, mut client: heme.Client) {
     let doc = ctx.document
     publish(library, doc, mut client)
-    if !library.notices.contains(doc.uri()) { return }
+    if !client.diagnostic_support().related || !library.notices.contains(doc.uri()) { return }
     let .Some(changed) = library.files.get_view(doc.uri()) else { return }
     for uri in ctx.workspace.documents.uris() {
         let .Some(notice) = library.notices.get_view(uri) else { continue }
@@ -182,7 +171,7 @@ priv fn rebuild(mut library: Library, ctx: heme.Context, mut client: heme.Client
     if changed {
         refresh(mut library, ctx.workspace, scope, mut client)
     } else {
-        update_notice(mut library, doc, links_supported(ctx.workspace))
+        update_notice(mut library, doc, client.diagnostic_support().related)
         publish_edit(mut library, ctx, mut client)
     }
 }

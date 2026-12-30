@@ -257,8 +257,12 @@ stay the same but a heading moves or changes width, only peers linked
 to a changed range need a new publication. Closing or invalidating a
 draft removes its links and updates remaining drafts.
 
-The [incremental tests](src/incremental_tests.blood) compare the index
-after each randomized edit with a fresh scan. A separate test compares
+The [language tests](src/messages_tests.blood) use Heme's `TestClient`
+to open unsaved drafts, change the editor locale and check hover and
+completion results. The [diagnostic tests](src/diagnostics_tests.blood)
+also use independent JSON-RPC fixtures for minimal client capabilities,
+edits and invalidation. The [incremental tests](src/incremental_tests.blood)
+compare the index after each randomized edit with a fresh scan and
 diagnostic messages byte for byte against a server that always rebuilds.
 
 ### Measure edits

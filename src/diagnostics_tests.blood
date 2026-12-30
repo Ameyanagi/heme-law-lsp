@@ -121,3 +121,35 @@ test "One Japanese conflict links to a live peer through moves, edits, close and
     let alone = warnings_in(s.handle(invalid)?, "a")?
     assert alone.len() == 1 && alone[0].code == .Some("duplicate-heading")
 }
+
+test "Moved headings refresh only linked peers at their current versions in each editor encoding" {
+    for enc in [heme.Encoding.Utf8, heme.Encoding.Utf16, heme.Encoding.Utf32] {
+        let c = heme.TestClient.with_options(server(), move heme.TestOptions { encoding: enc })?
+        let a = "untitled:草稿A"
+        let b = "untitled:草稿B"
+        let d = "untitled:草稿D"
+        let header = "法令名：星図法\n"
+        let initial = "${header}第一条　星。\n第二条　月。"
+        c.open(a, "jplaw", initial)?
+        c.open(b, "jplaw", "${header}第二条　月。")?
+        c.open(d, "jplaw", "${header}第一条　星。")?
+        assert c.diagnostics(a).get()?.diagnostics[0].message.contains("2件")
+        c.replace(b, "${header}第二条　月の記録。")?
+        assert c.messages().len() == 1
+
+        // Both B and D link to A. Only B links to its second heading.
+        c.replace(a, initial.replace("第二条", "（夜空）\r\n　第０２条"))?
+        assert c.messages().len() == 2 && c.diagnostics(d).is_none()
+        let publication = c.diagnostics(b).get()?
+        assert publication.version == .Some(2)
+        let peer = publication.diagnostics[0].related_information[0].location
+        assert peer.uri == a
+        assert peer.range.start == pos(3, enc.units("　"))
+        assert peer.range.end == pos(3, enc.units("　第０２条"))
+        c.replace(a, initial.replace("星図法", "星灯法"))?
+        assert c.diagnostics(a).get()?.diagnostics.is_empty()
+        assert c.diagnostics(b).get()?.diagnostics.is_empty()
+        assert c.diagnostics(d).get()?.diagnostics.is_empty()
+        c.shutdown()?
+    }
+}
