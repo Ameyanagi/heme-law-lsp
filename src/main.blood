@@ -16,6 +16,8 @@ priv struct Resolution {
     locations: Vec<heme.Location> = []
     part: Part = .Main
     supplementary_count: u64 = 0
+    matching_number_count: u64 = 0
+    law_number: str = ""
 }
 
 // The leading '#' denotes document-local identity. A supplementary
@@ -23,6 +25,12 @@ priv struct Resolution {
 // from outside a block can identify it only by a unique matching heading.
 priv fn candidates(library: Library, source: str, entry: Entry) -> Resolution {
     let found = Resolution {}
+    if entry.key.starts_with("REL:") { return found }
+    // A reverse lookup from a concrete block can include a dated use
+    // only if this number and article identify exactly one open heading.
+    let requested = if entry.part is .Supplement(block) && library.files.get_view(source) is .Some(home) {
+        home.supplement_numbers[block - 1].clone()
+    } else { entry.law_number.clone() }
     for uri in library.files.keys_view() {
         if entry.key.starts_with("#") && uri != source { continue }
         let .Some(outline) = library.files.get_view(uri) else { continue }
@@ -32,9 +40,13 @@ priv fn candidates(library: Library, source: str, entry: Entry) -> Resolution {
             if entry.part is .Main {
                 if !(e.part is .Main) { continue }
             } else {
-                if e.part is .Main { continue }
+                let .Supplement(block) = e.part else { continue }
                 found.supplementary_count += 1
+                let label = outline.supplement_numbers[block - 1]
+                if !requested.is_empty() && requested != label { continue }
+                found.matching_number_count += 1
                 if entry.part is .Supplement && (source != uri || e.part != entry.part) { continue }
+                found.law_number = label.clone()
             }
             found.part = e.part
             found.locations.push(heme.Location { uri: uri.clone(), range: e.range })
@@ -65,7 +77,9 @@ priv fn references(mut library: Library, ctx: heme.Context, pos: heme.Position,
             if e.key != entry.key { continue }
             if e.heading.is_some() && !include { continue }
             if e.part is .UnspecifiedSupplement {
-                if found.supplementary_count != 1 { continue }
+                if e.law_number.is_empty() {
+                    if found.supplementary_count != 1 { continue }
+                } else if e.law_number != found.law_number || found.matching_number_count != 1 { continue }
             } else {
                 if e.part != found.part { continue }
                 if e.part is .Supplement && uri != found.locations[0].uri { continue }
@@ -85,7 +99,10 @@ priv fn heading_text(library: Library, source: str, hit: heme.Location) -> Optio
     } else if outline.scope.starts_with("JP:") {
         "${outline.scope[3..]} "
     } else { "" }
-    if e.part is .Supplement(index) { prefix.push("附則（$index） ") }
+    if e.part is .Supplement(index) {
+        let label = outline.supplement_numbers[index - 1]
+        if label.is_empty() { prefix.push("附則（$index） ") } else { prefix.push("附則（$label） ") }
+    }
     let origin = if outline.japanese {
         if hit.uri == source { "この草稿" } else { "別の草稿" }
     } else {
@@ -98,10 +115,16 @@ priv fn heading_text(library: Library, source: str, hit: heme.Location) -> Optio
 // the search boundary on hover without reporting a missing-number problem.
 priv fn unavailable(library: Library, doc: heme.Document, entry: Entry) -> str {
     let scope = entry_scope(entry)
+    if scope.starts_with("REL:") {
+        return "「${scope[4..]}」が指す法令を自動で特定できません。参照先の法令名を明記してください。"
+    }
     let open = for outline in library.files.values_view() {
         if outline.scope == scope { break true }
     } else { false }
     if doc.language_id() == "jplaw" {
+        if !entry.law_number.is_empty() {
+            return "開いている草稿に「附則（${entry.law_number}）」と条番号が両方一致する条文が見つかりません。法令番号と条番号を確認してください。"
+        }
         if entry.part is .Supplement {
             return "この附則に一致する条文が見つかりません。参照先の附則と条番号を確認してください。"
         }

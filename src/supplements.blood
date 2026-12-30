@@ -18,3 +18,15 @@ priv fn supplement_label_end(line: str, lead: u64) -> Option<u64> {
 priv fn supplement_at(outline: Outline, line: u64) -> u64 {
     std.slice.partition_point(outline.supplements, |start| { start <= line })
 }
+
+// Compare the exact era, instrument and serial written between the
+// parentheses. A missing or different number cannot confirm a match.
+priv fn supplement_number(prefix: str) -> view str from { prefix } {
+    let text = without_particle(trim_end(prefix))
+    if text.ends_with("抄") { text = trim_end(text[..text.len() - "抄".len()]) }
+    let .Some(plain) = without_number(text) else { return "" }
+    if plain.len() == text.len() { return "" }
+    let width = if text.ends_with("）") { "）".len() } else { 1u64 }
+    let start = spaces(text, plain.len()) + width
+    text[start..text.len() - width]
+}

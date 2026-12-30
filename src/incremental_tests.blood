@@ -9,6 +9,7 @@ priv fn compare_scan(index: Outline, doc: heme.Document) needs { std.test.Assert
     std.test.assert_msg(index.headings == fresh.headings, "heading positions")
     std.test.assert_msg(index.repeats == fresh.repeats, "duplicate pairs")
     std.test.assert_msg(index.supplements == fresh.supplements, "supplement positions")
+    std.test.assert_msg(index.supplement_numbers == fresh.supplement_numbers, "supplement law numbers")
     std.test.assert_msg(same_keys(index.shared_keys, fresh.shared_keys), "shared keys")
     for key in index.shared_keys.keys_view() {
         std.test.assert_msg(index.shared_keys.get_view(key) == fresh.shared_keys.get_view(key), "first shared heading")
@@ -43,6 +44,35 @@ test "A wrapped US reference is rescanned when only its source changes" {
     }
 }
 
+test "A changed authority propagates until a wrapped list ends, including a changed supplement number" {
+    for enc in [heme.Encoding.Utf8, heme.Encoding.Utf16, heme.Encoding.Utf32] {
+        for lang in ["jplaw", "uslaw"] {
+            let jp = lang == "jplaw"
+            let header = if jp { "法令名：星舟法\r\n" } else { "Title 99\r\n" }
+            let alternatives = if jp {
+                ["星図法", "契約書", "星灯法", "星灯法附則（令和五年法律第一号）", "星灯法附則（令和八年法律第一号）"]
+            } else {
+                ["See 17 USC", "See Pub. L. 117-58", "See 98 U.S.C.", "See 40 C.F.R.", "See 17 USC"]
+            }
+            let tail = if jp {
+                "\n第一条及び\r第二条（第三項を除く。）並びに\r\n第三条。\n第四条　自分。"
+            } else { "\n§ 101,\r§ 102 et seq. and\r\n§ 103.\n§ 104. Local" }
+            let previous = sample(lang, "$header${alternatives[0]}$tail", enc)
+            let index = scan(previous)
+            for source in alternatives {
+                let next = sample(lang, "$header$source$tail", enc)
+                assert reuse(mut index, previous, next)
+                compare_scan(index, next)
+                previous = move next
+            }
+            let revised = if jp { tail.replace("第二条", "第０２条") } else { tail.replace("§ 102", "§102(a)") }
+            let final = sample(lang, "$header${alternatives[4]}$revised", enc)
+            assert reuse(mut index, previous, final)
+            compare_scan(index, final)
+        }
+    }
+}
+
 test "Rebuild when changes can affect identities elsewhere and leave the old scan intact" {
     let original = "\n法令名：星図法\n第一条　本文。\n附則\n第一条　追加。"
     let doc = sample("jplaw", original, .Utf16)
@@ -58,11 +88,13 @@ test "Rebuild when changes can affect identities elsewhere and leave the old sca
 test "Incremental indices match fresh scans after arbitrary Unicode edits" (seed: u64, mut t: std.Tape) {
     let enc: heme.Encoding = match seed % 3 { 0 => .Utf8, 1 => .Utf16, _ => .Utf32 }
     let language = if t.pick(2) == 0 { "jplaw" } else { "uslaw" }
-    let jp = "法令名：星図法\r\n（星）\n第一条　夜。\r第一条及び第二条。\n第二条　空。\n附　則\n第一条　月。\n附則第一条。"
-    let us = "Title 99\r\n§ 1. Night\rSee 98 U.S.C.\n§ 102(a).\nSee § 1 and § 2.\r\n§ 2. Sky\n§ 2. Duplicate\n"
+    let jp = "法令名：星図法\r\n（星）\n第一条　夜。\r星灯法\n第一条及び\n第二条。\n第二条　空。\n附　則\n第一条　月。\n附則第一条。"
+    let us = "Title 99\r\n§ 1. Night\rSee 98 U.S.C.\n§ 102(a),\n§ 103.\nSee § 1 and § 2.\r\n§ 2. Sky\n§ 2. Duplicate\n"
     let pieces = ["", "\n", "\r", "\r\n", " ", "　", "🪐", "α", "漢", "法令名：星図法", "Title 98", "（星）\n",
                   "附則\n", "第一条　星。", "附則第一条", "本則", "第１２条ノ二", "及び第三条。", "星灯法",
-                  "§ 1. Test", "§ 102‑a", "See 97 USC\r", "42 C.F.R.\n", " and § 1", "\u{feff}", "。", "4"]
+                  "§ 1. Test", "§ 102‑a", "See 97 USC\r", "42 C.F.R.\n", " and § 1", "\u{feff}", "。", "4",
+                  "（第三項を除く。）", "（", "）", "附則（令和七年法律第一号）", "同法", "第一条及び\n", "第２条",
+                  " (Supp. V) and ", "et seq.", "§ 10,\r", "Pub. L. 115-8,", "(", ")"]
     let previous = sample(language, if language == "jplaw" { jp } else { us }, enc)
     let index = scan(previous)
     for _ in 0..12 {

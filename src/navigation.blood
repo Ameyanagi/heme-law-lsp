@@ -6,6 +6,7 @@ priv struct Prefix {
     number: str
     scope: str
     part: Part
+    law_number: str = ""
 }
 
 priv fn partial_article(rest: str) -> Option<str> {
@@ -33,19 +34,12 @@ priv fn article_edit_end(line: str, start: u64) -> Option<u64> {
     if line.matches_at(at, "項") || line.matches_at(at, "号") { return .None }
     if !line.matches_at(at, "条") { return .Some(at) }
     at += "条".len()
+    if compound_after_article(line, at) { return .None }
     while branch_at(line, at) {
         let .Some(next) = branch_end(line, at) else { break }
         at = next
     }
     .Some(at)
-}
-
-priv fn prior_on_line(outline: Outline, point: heme.Position) -> Option<view Entry> from { outline } {
-    let i = std.slice.partition_point(outline.entries, |entry| { entry.range.end.at_or_before(point) })
-    if i == 0 { return .None }
-    let prior = outline.entries.get_view(i - 1)?
-    if prior.range.end.line != point.line { return .None }
-    .Some(prior)
 }
 
 // The client position and the borrowed prefix describe the same resolved
@@ -59,17 +53,18 @@ priv fn prefix_at(doc: heme.Document, pos: heme.Position, before: view str, loca
     let .Ok(start) = try before.rfind(marker) else { return .None }
     let rest = before[start + marker.len()..]
     let point = heme.Position { line: pos.line, character: pos.character - doc.encoding().units(before[start..]) }
-    let prior = prior_on_line(local, point)
-    let after = if prior is .Some(e) { doc.line_prefix(e.range.end)?.len() } else { 0 }
-    let trail = Trail { gap: before[after..start], prior }
+    let prior = preceding(local, point)
+    let after = if prior is .Some(e) && e.range.end.line == pos.line { doc.line_prefix(e.range.end)?.len() } else { 0 }
+    let trail = trail_at(doc, local, pos.line, before[..start], after, prior)
     let owner = if jp {
         let q = act_before(line[..start])?
         let block = supplement_at(local, pos.line)
-        article_target(q.scope, q.selector, local.scope, block, trail)?
+        article_source(doc, pos.line, q.scope, q.selector, local.scope, block, trail)?
     } else {
         let source = sign_source(doc, pos.line, before[..start], trail, local.scope)?
         target(completion_title(line, start, source)?, .Main, local.scope, 0)
     }
+    if owner.scope.starts_with("REL:") { return .None }
     let stop = if jp {
         let end = article_edit_end(line, start)?
         if cursor > end && branch_at(line, end) {
@@ -96,8 +91,13 @@ priv fn prefix_at(doc: heme.Document, pos: heme.Position, before: view str, loca
     let end = heme.Position { line: pos.line, character: pos.character + extra }
     .Some(Prefix {
         range: heme.Range { start: point, end }, typed: line[start..cursor].clone(), number
-        scope: move owner.scope, part: owner.part
+        scope: move owner.scope, part: owner.part, law_number: move owner.law_number
     })
+}
+
+priv fn matching_supplement(outline: Outline, entry: Entry, prefix: Prefix) -> bool {
+    let .Supplement(block) = entry.part else { return false }
+    prefix.law_number.is_empty() || outline.supplement_numbers[block - 1] == prefix.law_number
 }
 
 // From outside a supplement, only suggest numbers unique across all
@@ -112,7 +112,7 @@ priv fn ambiguous_supplements(library: Library, source: str, prefix: Prefix) -> 
         if prefix.scope != outline.scope { continue }
         for i in outline.headings {
             let e = outline.entries[i]
-            if e.part is .Supplement && !seen.insert(e.key.clone()) { let _ = ambiguous.insert(e.key.clone()) }
+            if matching_supplement(outline, e, prefix) && !seen.insert(e.key.clone()) { let _ = ambiguous.insert(e.key.clone()) }
         }
     }
     ambiguous
@@ -143,7 +143,7 @@ priv fn completion(mut library: Library, ctx: heme.Context, pos: heme.Position,
         for i in outline.headings {
             let e = outline.entries[i]
             if prefix.part is .UnspecifiedSupplement {
-                if e.part is .Main || ambiguous.contains(e.key) { continue }
+                if !matching_supplement(outline, e, prefix) || ambiguous.contains(e.key) { continue }
             } else if e.part != prefix.part { continue }
             let .Some(h) = e.heading else { continue }
             let id = e.key[prefix.scope.len() + 1..]

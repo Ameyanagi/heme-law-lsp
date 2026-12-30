@@ -103,9 +103,11 @@ is optional for navigation within a single document.
   lead-in when it occurs mid-sentence. The scanner skips unfamiliar
   sources immediately before a section sign
   and citations to appendices, dated editions before the sign and regulations.
-  In `98 U.S.C. § 101 and § 102`, both signs refer to title 98. A single
-  line break may separate a sign from its source or a lead-in such as
-  `as provided in`. A blank line resets that context.
+  In `98 U.S.C. § 101 et seq. and § 102`, both written signs refer to
+  title 98. The server does not expand `et seq.` or identify an edition
+  from a note like `(Supp. V)`. A title followed by a parenthetical
+  jurisdiction, such as `section 10 of title 40 (California)`, is skipped.
+  Two explicit titles on the same citation must agree.
 - Japanese headings require whitespace before the body. A preceding
   `（見出し）` line supplies the caption. ASCII, full-width and common kanji
   numerals through `万` normalize to positive numbers of up to eight digits.
@@ -117,15 +119,25 @@ is optional for navigation within a single document.
   A recognized law number between the name and the article, as in
   `星舟法（令和八年法律第九十九号）第十二条ノ二`, is skipped. The name
   selects the draft. The number and date do not select an edition.
-  Within one line, `星灯法第一条及び第二条` carries the name across
-  the conjunction. Short captions, paragraph numbers and connectors
-  such as `若しくは` and `まで及び` can occur between articles.
-  `本則` and `附則` change the part. A new name or a sentence break ends
-  the association.
+  In `星灯法第一条（第三項を除く。）及び第二条`, both article numbers
+  refer to 星灯法. The full stop inside the note leaves the list intact.
+  Short captions, paragraph numbers and connectors such as `若しくは` and
+  `まで及び` can occur between articles. `本則` and `附則` change the
+  part. A new name or a sentence break ends the association. `本法` and
+  `この法律` name the local act explicitly. For relative names such as
+  `同法` and `同令`, hover explains why the server cannot identify the act.
+  Words such as `第一条件` and `第二条約` do not create article links.
   An unexplained noun before a bare article can indicate another document
   or edition. The scanner therefore skips forms such as `契約書第一条`
   and `改正前の第一条`. A local reference after a short label can also
   be missed. Use punctuation such as `参照：第一条` or name the act explicitly.
+- An act name, a US title qualifier or a joined list can continue onto
+  the next physical line. For example, break after `星灯法第一条及び` or
+  `98 U.S.C. § 101,` and the following article or section still belongs
+  to the named draft. A wrapped citation stays out of Outline. Unfinished
+  source names, unexplained kanji nouns and unknown connectors can also
+  prevent a genuine heading from being recognized. Leave a blank line
+  before an independent heading to reset the context.
 - Unqualified references stay in the same file without a header. Otherwise
   they can reach any open file with the same title number or exact act name.
   Explicit citations can reach a named draft from an unnamed file. Leave all
@@ -167,6 +179,13 @@ Use `本則第一条` for the main text. Outside a block, `附則第一条` or
 heading is open. Ambiguous numbers are omitted from suggestions. Hover
 reports the ambiguity and navigation leaves the choice unresolved.
 
+In `附則（令和五年法律第一号）第一条` the written law number must match
+the number on an open supplementary block of the same act, even if the
+citation occurs in a different block. The era, year, instrument and
+serial inside the parentheses must match exactly. The combination of
+law number and article must identify one heading. Missing or ambiguous
+matches stay unresolved. This compares draft labels only.
+
 ### Scope and sources
 
 The grammar is intentionally narrow. Tables of contents, amendments, multiple
@@ -183,7 +202,9 @@ describes title and section organization, bracketed citations and references
 to other titles. Its [section display](https://uscode.house.gov/us/usc/119-154/t2/s285/)
 illustrates the US heading format. The Supreme Court's
 [Lindke opinion](https://www.supremecourt.gov/opinions/23pdf/601us1r08_a8cf.pdf#page=8)
-shows spaced initials. [GovInfo's CFR title 5](https://www.govinfo.gov/content/pkg/CFR-2026-title5-vol1/xhtml/CFR-2026-title5-vol1.html)
+shows spaced initials. The House [Popular Name Tool](https://uscode.house.gov/popularnames/popularnames.html)
+shows `et seq.` and public law citations alongside Code references.
+[GovInfo's CFR title 5](https://www.govinfo.gov/content/pkg/CFR-2026-title5-vol1/xhtml/CFR-2026-title5-vol1.html)
 illustrates why a title and section number alone can be ambiguous.
 Japan's [e-Gov Civil Code display](https://laws.e-gov.go.jp/law/129AC0000000089?occasion_date=20250401)
 illustrates article captions, kanji numbers and branches. Its
@@ -191,6 +212,8 @@ illustrates article captions, kanji numbers and branches. Its
 includes `ノ` in branch references. These e-Gov examples show
 [article lists with intervening paragraphs](https://laws.e-gov.go.jp/law/347AC0000000057?occasion_date=20260515)
 and [ministry ordinance numbers](https://laws.e-gov.go.jp/law/347M50002000039?article=12).
+This [Japanese House of Representatives bill](https://www.shugiin.go.jp/internet/itdb_gian.nsf/html/gian/honbun/houan/g18909064.htm)
+illustrates exclusions in parentheses and references using `同法`.
 The [e-Gov guide to statutory structure](https://laws.e-gov.go.jp/docs/law-data-basic/8ebd8bc-law-structure-and-xml/)
 distinguishes the main body and supplementary provisions. These are format
 references. The extension distributes no statutory text.
@@ -243,8 +266,10 @@ Heme applies edits in order and negotiates UTF-8, UTF-16 or UTF-32
 positions. Completion borrows the resolved line prefix from Heme.
 On a change, `Document.changes_since` compares the committed document
 with `Context.previous`. The server rescans the changed lines and the
-next line, which can depend on a Japanese caption or a wrapped US
-qualifier. When line or citation counts change, the index shifts the
+next line, which can depend on a caption or a wrapped qualifier. If the
+last citation on that line changes, the scan continues until the next
+line would see the same authority, part, law number and citation endpoint
+as before. When line or citation counts change, the index shifts the
 remaining positions. Byte-identical changes reuse the whole index.
 
 Changing the first nonblank line, crossing a supplement marker or

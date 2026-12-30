@@ -54,6 +54,23 @@ priv fn patch(mut index: Outline, move replacement: Outline, change: heme.LineCh
     true
 }
 
+priv fn last_on_line(outline: Outline, line: u64) -> Option<view Entry> from { outline } {
+    let end = std.slice.partition_point(outline.entries, |e| { e.range.end.line <= line })
+    if end == 0 { return .None }
+    let entry = outline.entries.get_view(end - 1)?
+    if entry.range.end.line == line { return .Some(entry) }
+    .None
+}
+
+// With identical physical text the following line can only see the last
+// item's identity, its endpoint in that text and whether it was a heading.
+priv fn same_context(a: Option<view Entry>, b: Option<view Entry>) -> bool {
+    let .Some(left) = a else { return b.is_none() }
+    let .Some(right) = b else { return false }
+    left.key == right.key && left.part == right.part && left.law_number == right.law_number &&
+    left.range.end.character == right.range.end.character && left.heading.is_some() == right.heading.is_some()
+}
+
 // Reuse is valid only after an unchanged first nonblank line and within
 // one numbering sequence. Returning false leaves the old index intact.
 priv fn reuse(mut index: Outline, previous: heme.Document, doc: heme.Document) -> bool {
@@ -66,19 +83,27 @@ priv fn reuse(mut index: Outline, previous: heme.Document, doc: heme.Document) -
     let marker = index.supplements.get_view(block) ?? previous.line_count()
     if marker < change.previous_end { return false }
 
-    // A Japanese caption or a wrapped US qualifier can affect the first
-    // unchanged line. Neither can carry through a supplement marker.
-    if change.previous_end < marker {
-        change.previous_end += 1
-        change.end += 1
-    }
+    // Scan the changed lines and at least one unchanged successor for
+    // captions and qualifications. Follow a wrapped list until the
+    // incoming context for the next line agrees with the previous scan.
+    let seed = last_on_line(index, change.start - 1)
     let replacement = Outline { uri: "", scope: index.scope.clone() }
-    for number in change.start..change.end {
+    let number = change.start
+    while number < change.end || change.previous_end < marker {
         let .Some(line) = doc.line(number) else { return false }
         let lead = line_lead(line, number)
-        if lead == line.len() { continue }
-        if doc.language_id() == "jplaw" && supplement_label_end(line, lead).is_some() { return false }
-        scan_line(mut replacement, doc, number, line, lead, block)
+        if lead != line.len() {
+            if doc.language_id() == "jplaw" && supplement_label_end(line, lead).is_some() { return false }
+            scan_line(mut replacement, doc, number, line, lead, block, seed)
+        }
+        if number == change.end {
+            let old = last_on_line(index, change.previous_end)
+            let new = last_on_line(replacement, number)
+            change.previous_end += 1
+            change.end += 1
+            if same_context(old, new) { break }
+        }
+        number += 1
     }
     patch(mut index, move replacement, change, block)
 }

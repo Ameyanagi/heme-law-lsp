@@ -1,0 +1,308 @@
+namespace lawls
+
+priv const JP_DRAFT: str = "法令名：星舟法\n第二条　自分。\n"
+priv const US_DRAFT: str = "Title 99\n§ 102. Local\n"
+
+test "Japanese exclusions with their own full stop keep the citing act" {
+    let start = "星灯法第一条（第三項を除く。）及び第"
+    expect_source("jplaw", "$JP_DRAFT${start}二条に掲げる。", start, "JP:星灯法#2", "JP:星灯法", .Main)
+}
+
+test "An act name before a hard wrap qualifies the following Japanese article" {
+    expect_source("jplaw", "${JP_DRAFT}手続は、星灯法\n第二条", "第", "JP:星灯法#2", "JP:星灯法", .Main)
+}
+
+test "An act-qualified conjunction before a hard wrap qualifies the following Japanese article" {
+    expect_source("jplaw", "${JP_DRAFT}星灯法第一条及び\n第二条", "第", "JP:星灯法#2", "JP:星灯法", .Main)
+}
+
+test "A second section sign after et seq retains the explicit Code title" {
+    let start = "98 U.S.C. § 101 et seq. and § 1"
+    expect_source("uslaw", "$US_DRAFT${start}02", start, "US:98#102", "US:98", .Main)
+}
+
+test "A second section sign after a parenthetical supplement retains the explicit Code title" {
+    let start = "98 U.S.C. § 101 (Supp. V) and § 1"
+    expect_source("uslaw", "$US_DRAFT${start}02", start, "US:98#102", "US:98", .Main)
+}
+
+test "An abbreviation in a rejected regulation list cannot restart local navigation" {
+    let start = "45 C.F.R. § 101 et seq. and § 1"
+    expect_source("uslaw", "$US_DRAFT${start}02", start, "", "", .Main)
+}
+
+test "A regulation part on a preceding line cannot supply a US Code section" {
+    expect_source("uslaw", "${US_DRAFT}45 C.F.R. part 46,\n§ 102", "§ 1", "", "", .Main)
+}
+
+test "A regulation part and a section sign stay outside the Code on one line" {
+    let start = "45 C.F.R. part 46, and § 1"
+    expect_source("uslaw", "$US_DRAFT${start}02", start, "", "", .Main)
+}
+
+test "A public law and a hard-wrapped sign cannot create a heading or conflict" {
+    let text = "${US_DRAFT}Pub. L. 110-5,\n§ 102. Stat text"
+    let draft = scan(sample("uslaw", text, .Utf16))
+    assert draft.headings.len() == 1 && draft.repeats.is_empty()
+    expect_source("uslaw", text, "§ 1", "", "", .Main)
+}
+
+test "Conditions, treaties, ordinances and clauses are not article numbers" {
+    for word in ["第一条件", "第二条約", "第二条例", "第二条項"] {
+        expect_source("jplaw", "$JP_DRAFT$word", "第", "", "", .Main)
+    }
+}
+
+test "Relative Japanese act names explain the missing interpretation without suggesting a header" {
+    let c = heme.TestClient.new(server())?
+    let uri = "untitled:草稿"
+    for name in ["同法", "同令"] {
+        c.open(uri, "jplaw", "$JP_DRAFT${name}第二条及び第二条")?
+        let position = pos(2, 3)
+        let answer = c.hover(uri, position)?.get()?
+        assert answer.contents.value.contains(name) && answer.contents.value.contains("法令名を明記")
+        assert !answer.contents.value.contains("法令名：")
+        c.open("untitled:別の草稿", "jplaw", "法令名：$name\n第二条　別の草稿。")?
+        assert c.definition(uri, position)?.is_none()
+        assert c.references(uri, position, true)?.is_none()
+        assert c.completion(uri, position)?.is_none()
+        assert c.definition(uri, pos(2, 8))?.is_none()
+        c.close("untitled:別の草稿")?
+        c.close(uri)?
+    }
+    c.shutdown()?
+}
+
+test "Balanced nested notes do not end a list but a new sentence does" {
+    for left in ["星灯法第一条（第三項（第一号を除く。）を除く。）及び", "星灯法第一条(第三項（試験。）を除く。)並びに"] {
+        expect_source("jplaw", "$JP_DRAFT${left}第二条", "${left}第", "JP:星灯法#2", "JP:星灯法", .Main)
+    }
+    for left in ["星灯法第一条（第三項を除く。）。", "星灯法第一条（第三項を除く。）。参照："] {
+        expect_source("jplaw", "$JP_DRAFT${left}第二条", "${left}第", "JP:星舟法#2", "JP:星舟法", .Main)
+    }
+    for left in ["98 USC § 101 et seq., or ", "98 USC § 101 (Supp. V (draft)) and ", "98 USC § 101 ET SEQ. through "] {
+        expect_source("uslaw", "$US_DRAFT${left}§ 102.", "${left}§ 1", "US:98#102", "US:98", .Main)
+    }
+    for left in ["98 USC § 101 (Supp. V). See ", "45 C.F.R. § 101. See ", "45 C.F.R. part 46. See "] {
+        expect_source("uslaw", "$US_DRAFT${left}§ 102.", "${left}§ 1", "US:99#102", "US:99", .Main)
+    }
+}
+
+test "Clear US Code comma lists can wrap and keep a foreign title" {
+    expect_source("uslaw", "${US_DRAFT}See 17 U.S.C. § 10,\n§ 102.", "§ 1", "US:17#102", "US:17", .Main)
+}
+
+test "A regulation comma list never restarts with a local section" {
+    expect_source("uslaw", "${US_DRAFT}See 40 C.F.R. § 10,\n§ 102.", "§ 1", "", "", .Main)
+}
+
+test "Restatement and state sources stay outside the local title over a line break" {
+    for source in ["Restatement (Second) of Contracts", "California Civil Code", "Mass. Gen. Laws ch. 40"] {
+        expect_source("uslaw", "${US_DRAFT}See $source\n§ 102.", "§ 1", "", "", .Main)
+    }
+}
+
+test "A public law number on a preceding line is not a US Code lead-in" {
+    expect_source("uslaw", "${US_DRAFT}See Pub. L. 117-58\n§ 102.", "§ 1", "", "", .Main)
+}
+
+test "US abbreviation variants do not end unsupported references" {
+    for acronym in ["et seq.", "ed.", "Rev."] {
+        let start = "See 40 C.F.R. § 1.1 $acronym and § 1"
+        expect_source("uslaw", "$US_DRAFT${start}02.", start, "", "", .Main)
+    }
+}
+
+test "Parenthetical authority after a numeric title cannot imply US Code" {
+    for qualifier in ["(California)", "(CFR)", "(Code of Federal Regulations)"] {
+        let text = "Title 40\n§ 10. Local.\nSee section 10 of title 40 $qualifier."
+        assert scan(sample("uslaw", text, .Utf16)).entries.len() == 1
+        expect_source("uslaw", "Title 40\nSee § 10 of title 40 $qualifier.", "See § 1", "", "", .Main)
+    }
+}
+
+test "Explicit Japanese local act and part names reset the preceding act" {
+    for left in ["本法附則", "この法律の附則", "星灯法第一条及び本法の附則"] {
+        expect_source("jplaw", "$JP_DRAFT${left}第二条", "${left}第", "JP:星舟法#2", "JP:星舟法", .UnspecifiedSupplement)
+    }
+    for left in ["本法本則", "この法律の本則", "星灯法第一条及び本法本則"] {
+        expect_source("jplaw", "${JP_DRAFT}附則\n${left}第二条", "${left}第", "JP:星舟法#2", "JP:星舟法", .Main)
+    }
+}
+
+test "A law number on a supplement cannot select a different supplement even inside it" {
+    let c = heme.TestClient.new(server())?
+    let uri = "untitled:灯台"
+    let wrong = "附則（令和五年法律第一号）"
+    let right = "附則（令和八年法律第九十九号）"
+    let start = "法令名：灯台法\n第一条　本則。\n${wrong}第一条を参照。\n$right\n第一条　施行期日。\n${wrong}第一条を参照。"
+    c.open(uri, "jplaw", start)?
+    for line in [2u64, 5] {
+        let cursor = pos(line, heme.utf16_len(wrong) + 1)
+        assert c.definition(uri, cursor)?.is_none()
+        assert c.references(uri, cursor, true)?.is_none()
+        assert c.completion(uri, cursor)?.get()?.items.is_empty()
+    }
+    c.shutdown()?
+}
+
+test "Dated supplementary citations, lists, suggestions and reverse lookups agree on one block" {
+    let c = heme.TestClient.new(server())?
+    let uri = "untitled:草稿"
+    let mark = "附則（令和五年法律第一号）"
+    let other = "附則（令和八年法律第九十九号）"
+    let text = "法令名：灯台法\n第一条　本則。\n${mark}第一条及び第二条。\n$other\n第一条　別の附則。\n${mark}第一条。\n$mark　抄\n第一条　対象。\n第二条　追記。"
+    c.open(uri, "jplaw", text)?
+    let offset = heme.utf16_len(mark) + 1
+    let first = pos(2, offset)
+    let second = pos(2, offset + 5)
+    let nested = pos(5, offset)
+    for p in [first, nested] {
+        assert c.definition(uri, p)?.get()?[0].range.start.line == 7
+        assert c.hover(uri, p)?.get()?.contents.value.contains("対象。")
+        assert c.references(uri, p, true)?.get()?.len() == 3
+        let options = c.completion(uri, p)?.get()?
+        assert options.items.len() == 2 && options.items[0].detail == .Some("対象。")
+    }
+    assert c.definition(uri, second)?.get()?[0].range.start.line == 8
+    assert c.references(uri, pos(4, 1), true)?.get()?.len() == 1
+    assert c.references(uri, pos(7, 1), true)?.get()?.len() == 3
+    c.open("untitled:複製", "jplaw", "法令名：灯台法\n$mark\n第一条　同じ番号の別の草稿。")?
+    assert c.definition(uri, first)?.is_none()
+    assert c.references(uri, pos(7, 1), true)?.get()?.len() == 1
+    assert c.completion(uri, first)?.get()?.items.len() == 1
+    c.close("untitled:複製")?
+    assert c.definition(uri, first)?.get()?[0].range.start.line == 7
+    c.replace(uri, text.replace("$mark　抄", "$other　抄"))?
+    assert c.definition(uri, first)?.is_none()
+    assert c.completion(uri, first)?.get()?.items.is_empty()
+    c.shutdown()?
+}
+
+test "A citation inside a balanced note cannot redirect the surrounding list" {
+    for start in ["星灯法第一条（星舟法第三条を除く。）及び第", "星灯法第一条（夜図法第三条（第一号を除く。）を除く。）及び第"] {
+        expect_source("jplaw", "$JP_DRAFT${start}二条", start, "JP:星灯法#2", "JP:星灯法", .Main)
+    }
+    for start in ["98 USC § 101 (see 99 USC § 201) and § 1", "98 USC § 101 (as in 97 USC § 201(a)) or § 1"] {
+        expect_source("uslaw", "$US_DRAFT${start}02", start, "US:98#102", "US:98", .Main)
+    }
+}
+
+test "Unidentified and historical instruments cannot acquire local scope at a wrap" {
+    for source in ["手続は、契約書", "改正前の", "旧", "星図法（案）", "星図法（案）第一条及び"] {
+        expect_source("jplaw", "$JP_DRAFT$source\n第二条", "第", "", "", .Main)
+    }
+    for source in ["40 C.F.R. part 46, as stated in ", "Pub. L. 110-5, under ", "See UCC § 101 etc. and "] {
+        expect_source("uslaw", "$US_DRAFT${source}§ 102", "${source}§ 1", "", "", .Main)
+    }
+}
+
+test "A genuinely new heading survives complete prose and notes while wrapped references stay out of Outline" {
+    for line in ["第一条　空。", "§ 31. Repeat", "第一章　総則", "第一条を参照。", "第一条を参照", "（目的）", "星灯法第一条。", "星灯法\n"] {
+        let outline = scan(sample("jplaw", "法令名：星舟法\n$line\n第二条　星空。", .Utf16))
+        std.test.assert_msg(!outline.entries.is_empty(), line)
+        let last = outline.entries[outline.entries.len() - 1]
+        std.test.assert_msg(last.heading.is_some() && last.key == "JP:星舟法#2", line)
+    }
+    for line in ["手続は、星灯法", "星灯法第一条及び", "星灯法第一条（第三項を除く。）及び"] {
+        let outline = scan(sample("jplaw", "$JP_DRAFT$line\n第二条　を参照。", .Utf16))
+        std.test.assert_msg(!outline.entries.is_empty(), line)
+        let last = outline.entries[outline.entries.len() - 1]
+        std.test.assert_msg(last.heading.is_none() && last.key == "JP:星灯法#2", line)
+        assert outline.headings.len() == 1 && duplicates(outline).is_empty()
+    }
+}
+
+test "A list can wrap on either side of a connector and change act, part or title explicitly" {
+    for br in ["\n", "\r", "\r\n"] {
+        let jp = "${JP_DRAFT}星灯法第一条"
+        expect_source("jplaw", "$jp${br}及び第二条", "及び第", "JP:星灯法#2", "JP:星灯法", .Main)
+        expect_source("jplaw", "${jp}及び${br}本法第二条", "本法第", "JP:星舟法#2", "JP:星舟法", .Main)
+        expect_source("jplaw", "${jp}及び${br}附則第二条", "附則第", "JP:星灯法#2", "JP:星灯法", .UnspecifiedSupplement)
+        expect_source("jplaw", "${jp}及び$br${br}第二条", "第", "JP:星舟法#2", "JP:星舟法", .Main)
+        let supplement = "${JP_DRAFT}星灯法附則第一条（第三項を除く。）及び"
+        expect_source("jplaw", "$supplement${br}本則第二条", "本則第", "JP:星灯法#2", "JP:星灯法", .Main)
+        let us = "${US_DRAFT}98 U.S.C. § 101"
+        expect_source("uslaw", "$us${br}and § 102", "and § 1", "US:98#102", "US:98", .Main)
+        expect_source("uslaw", "$us, $br§ 102 of title 17", "§ 1", "US:17#102", "US:17", .Main)
+        expect_source("uslaw", "$us, $br$br§ 102", "§ 1", "US:99#102", "US:99", .Main)
+    }
+}
+
+test "A bare article in a dated list keeps the law number across wraps and part changes" {
+    let mark = "附則（令和五年法律第一号）"
+    let body = "${JP_DRAFT}星灯法${mark}第一条及び\n第二条及び\n本則第二条"
+    let outline = scan(sample("jplaw", body, .Utf16))
+    assert outline.entries.len() == 4
+    assert outline.entries[2].part == .UnspecifiedSupplement
+    assert outline.entries[2].law_number == "令和五年法律第一号"
+    assert outline.entries[3].part == .Main && outline.entries[3].law_number.is_empty()
+}
+
+test "Edits before wrapped lists retarget all providers and never manufacture a heading" {
+    for lang in ["uslaw", "jplaw"] {
+        let c = heme.TestClient.new(server())?
+        let a = "untitled:draft"
+        let b = "untitled:other"
+        let jp = lang == "jplaw"
+        let start = if jp { JP_DRAFT } else { US_DRAFT }
+        let remote = if jp { "法令名：星灯法\n第一条　星。\n第二条　灯火。" } else { "Title 98\n§ 101. Light\n§ 102. Remote" }
+        let lead = if jp { "手続は、星灯法" } else { "See 98 U.S.C." }
+        let forbidden = if jp { "手続は、契約書" } else { "See 40 C.F.R." }
+        let local = if jp { "手続は、本法" } else { "See 99 U.S.C." }
+        let tail = if jp { "\n第一条及び\n第二条　を参照。" } else { "\n§ 101,\n§ 102. Stat text" }
+        let query_at = pos(4, if jp { 2 } else { 4 })
+        let detail = if jp { "灯火。" } else { "Remote" }
+        let own = if jp { "自分。" } else { "Local" }
+        c.open(b, lang, remote)?
+        c.open(a, lang, "$start$lead$tail")?
+        assert c.diagnostics(a).get()?.diagnostics.is_empty()
+        assert c.symbols(a)?.get()?.len() == 1
+        assert c.definition(a, query_at)?.get()?[0].uri == b
+        assert c.hover(a, query_at)?.get()?.contents.value.contains(detail)
+        let options = c.completion(a, query_at)?.get()?
+        assert options.items[options.items.len() - 1].detail == .Some(detail)
+        assert c.references(b, pos(2, 1), false)?.get()?.len() == 1
+        assert c.references(a, pos(1, 1), false)?.get()?.is_empty()
+
+        c.replace(a, "$start$forbidden$tail")?
+        assert c.diagnostics(a).get()?.diagnostics.is_empty()
+        assert c.symbols(a)?.get()?.len() == 1
+        assert c.definition(a, query_at)?.is_none()
+        assert c.hover(a, query_at)?.is_none()
+        assert c.completion(a, query_at)?.is_none()
+        assert c.references(a, query_at, true)?.is_none()
+        assert c.references(b, pos(2, 1), false)?.get()?.is_empty()
+        assert c.references(a, pos(1, 1), false)?.get()?.is_empty()
+
+        c.replace(a, "$start$local$tail")?
+        assert c.diagnostics(a).get()?.diagnostics.is_empty()
+        assert c.symbols(a)?.get()?.len() == 1
+        assert c.definition(a, query_at)?.get()?[0].uri == a
+        assert c.completion(a, query_at)?.get()?.items[0].detail == .Some(own)
+        assert c.references(a, pos(1, 1), false)?.get()?.len() == 1
+        c.replace(a, "$start$lead$tail")?
+        c.close(b)?
+        assert c.definition(a, query_at)?.is_none()
+        assert c.completion(a, query_at)?.get()?.items.is_empty()
+        let guidance = if jp { "法令名：星灯法" } else { "Title 98" }
+        assert c.hover(a, query_at)?.get()?.contents.value.contains(guidance)
+        c.shutdown()?
+    }
+}
+
+test "Rejecting the first written section of a foreign title also protects later signs" {
+    for authority in ["(California)", "(CFR)"] {
+        let left = "See section 10 of title 40 $authority and "
+        expect_source("uslaw", "$US_DRAFT${left}§ 102", "${left}§ 1", "", "", .Main)
+        expect_source("uslaw", "$US_DRAFT$left\n§ 102", "§ 1", "", "", .Main)
+    }
+}
+
+test "A source before and after the same sign must agree for indexing and completion" {
+    for suffix in ["of title 40 (California)", "of title 40 (CFR)", "of title 17", "of the Other Act"] {
+        let text = "${US_DRAFT}See 98 U.S.C. § 102 $suffix."
+        expect_source("uslaw", text, "See 98 U.S.C. § 1", "", "", .Main)
+        expect_source("uslaw", "${US_DRAFT}See 98 U.S.C.\n§ 102 $suffix.", "§ 1", "", "", .Main)
+    }
+}

@@ -102,59 +102,104 @@ priv struct SignSource {
     inherited: bool = false
 }
 
-// One hard wrap can separate a section sign from its source. Consult
-// only the preceding physical line. Blank lines and headers reset it.
-priv fn wrapped_source(doc: heme.Document, number: u64) -> Option<SignSource> {
-    if number == 0 { return .Some(SignSource {}) }
-    let raw = doc.line(number - 1)?
-    let left = trim_end(raw[line_lead(raw, number - 1)..])
-    if left.is_empty() || !title_header(left).is_empty() { return .Some(SignSource {}) }
-    if left.starts_with("§") && section(left, 0, 0) is .Some(item) && item.heading {
-        return .Some(SignSource {})
-    }
-    if title_before(left) is .Some(scope) {
-        if scope.is_empty() && left.contains("§") { return .None }
-        return .Some(SignSource { scope: move scope, wrapped: true })
-    }
-    let tail = left.floor_char_boundary(left.len() - std.num.min(left.len(), 48))
-    let last = std.text.ascii_lower_str(left[tail..].clone())
-    for suffix in ["c.f.r.", "c. f. r.", "cfr", "ucc", "i.r.c.", "u.s.c.", "u.s.c.a.", "u.s.c.s.", "app.", "act", "code",
-                   "regulations", "torts", "manual", "stat.", "law"] {
-        if !last.ends_with(suffix) { continue }
-        let start = last.len() - suffix.len()
-        if start == 0 || !std.text.is_ascii_alnum(last.byte(start - 1)) { return .None }
-    }
-    if last.ends_with(")") && (last.contains("u.s.c.") || last.contains("c.f.r.")) { return .None }
-    .Some(SignSource {})
+// A title written after this sign can replace an inherited list title.
+// Two explicit sources on the same citation must identify the same title.
+priv fn accepts_suffix(source: SignSource, scope: str) -> bool {
+    source.inherited || source.scope.is_empty() || source.scope == scope
 }
 
-priv fn section_join(gap: str) -> bool {
-    if gap.len() > 64 { return false }
-    let text = trim_end(gap[spaces(gap, 0)..])
-    if text == "," { return true }
-    let begin = if text.starts_with(",") { spaces(text, 1) } else { 0 }
-    match std.text.ascii_lower_str(text[begin..].clone()) {
+priv fn section_connector(word: str) -> bool {
+    match std.text.ascii_lower_str(word) {
         "and" | "or" | "through" | "to" => true,
         _ => false,
     }
 }
 
+// A connector after an unrecognized numbered source (CFR part, public
+// law, etc.) cannot make the next sign local. A resolved prior section
+// and an explicit title are handled before reaching this check.
+priv fn unsupported_source(text: str) -> bool {
+    let left = trim_end(text)
+    if left.is_empty() { return false }
+    let at = left.rskip_bytes(left.len(), |c| { std.text.is_ascii_alpha(c) })
+    let connector = at < left.len() && left.len() - at <= 7 && section_connector(left[at..])
+    let before = if connector { trim_end(left[..at]) } else { left }
+    let end = if before.ends_with(",") { trim_end(before[..before.len() - 1]) } else { before }
+    if end.is_empty() { return false }
+    if std.text.is_ascii_digit(end.byte(end.len() - 1)) { return true }
+    let tail = end.floor_char_boundary(end.len() - std.num.min(end.len(), 160))
+    let last = std.text.ascii_lower_str(end[tail..].clone())
+    if last.contains("restatement") || last.contains("c.f.r.") || last.contains("c. f. r.") ||
+       last.contains("cfr ") || last.contains("pub. l.") || last.contains("public law ") ||
+       last.contains("of title ") { return true }
+    for suffix in ["c.f.r.", "c. f. r.", "cfr", "ucc", "u.c.c.", "i.r.c.", "u.s.c.", "u.s.c.a.", "u.s.c.s.",
+                   "app.", "act", "code", "regulations", "torts", "manual", "stat.", "law"] {
+        if !last.ends_with(suffix) { continue }
+        let start = last.len() - suffix.len()
+        if start == 0 || !std.text.is_ascii_alnum(last.byte(start - 1)) { return true }
+    }
+    last.ends_with(")") && (last.contains("u.s.c.") || last.contains("c.f.r."))
+}
+
+// The previous physical line supplies a dangling authority or the prior
+// item of a joined list. A heading, blank line or title resets the trail.
+priv fn wrapped_source(doc: heme.Document, number: u64, trail: Trail, local: str) -> Option<SignSource> {
+    if number == 0 { return .Some(SignSource {}) }
+    let raw = doc.line(number - 1)?
+    let left = trim_end(raw[line_lead(raw, number - 1)..])
+    if left.is_empty() || !title_header(left).is_empty() { return .Some(SignSource {}) }
+    let tail = left
+    if trail.above is .Some(prior) {
+        if prior.heading.is_some() { return .Some(SignSource {}) }
+        tail = trim_end(raw[doc.line_prefix(prior.range.end)?.len()..])
+        if section_join("$tail ${trail.gap}") {
+            return .Some(SignSource { scope: entry_scope(prior).to_owned(), wrapped: true, inherited: true })
+        }
+    }
+    let sentence = sentence_start(tail, false)
+    let rest = tail[sentence..]
+    if title_before(left) is .Some(scope) && !scope.is_empty() {
+        return .Some(SignSource { scope: move scope, wrapped: true })
+    }
+    if rest.contains("§") || unsupported_source(rest) { return .None }
+    if sentence == 0 && trail.above is .Some(prior) && entry_scope(prior) != local { return .None }
+    if !rest.is_empty() && local_sign(rest) { return .Some(SignSource { wrapped: true }) }
+    .Some(SignSource {})
+}
+
+priv fn section_join(gap: str) -> bool {
+    if gap.len() > 512 { return false }
+    let at = spaces(gap, 0)
+    if after_word(gap, at, "et") is .Some(seq) && matches(gap, seq, "seq.") {
+        at = spaces(gap, seq + 4)
+    }
+    while gap.matches_at(at, "(") {
+        let .Some(end) = note_end(gap, at) else { return false }
+        at = spaces(gap, end)
+    }
+    let text = trim_end(gap[at..])
+    if text == "," { return true }
+    let begin = if text.starts_with(",") { spaces(text, 1) } else { 0 }
+    section_connector(text[begin..])
+}
+
 priv fn sign_source(doc: heme.Document, number: u64, prefix: str, trail: Trail,
     local: str) -> Option<SignSource> {
-    if line_lead(prefix, number) == prefix.len() { return wrapped_source(doc, number) }
+    if trail.prior.is_none() && (line_lead(prefix, number) == prefix.len() ||
+       (!prefix.contains("§") && section_join(prefix))) {
+        return wrapped_source(doc, number, trail, local)
+    }
     if trail.prior is .Some(e) && section_join(trail.gap) {
         return .Some(SignSource { scope: entry_scope(e).to_owned(), inherited: true })
     }
-    let scope = title_before(prefix)?
+    let sentence = sentence_start(trail.gap, false)
+    let rest = trail.gap[sentence..]
+    let scope = if sentence > 0 && trim_end(rest).is_empty() { "" } else { title_before(prefix)? }
     if !scope.is_empty() { return .Some(SignSource { scope: move scope }) }
     // Another sign in the gap was rejected. Do not let a later "and" or
     // "or" quietly recover a local target from an unsupported authority.
-    let gap = trail.gap
-    if (try gap.rfind("§")) is .Ok(at) {
-        if !gap[at..].contains(". ") { return .None }
-    } else if trail.prior is .Some(e) && entry_scope(e) != local && !gap.contains(". ") {
-        return .None
-    }
+    if rest.contains("§") || unsupported_source(rest) { return .None }
+    if sentence == 0 && trail.prior is .Some(e) && entry_scope(e) != local { return .None }
     .Some(SignSource {})
 }
 
@@ -203,10 +248,11 @@ priv fn title_tail(line: str, end: u64) -> Option<u64> {
     let of = after_word(line, next, "of")
     let at = if comma { spaces(line, next + 1) } else { of ?? next }
     at = after_word(line, at, "the") ?? at
+    if line.matches_at(at, "(") { return .None }
     if code_name_end(line, at) is .Some(stop) {
         if stop < line.len() && std.text.is_ascii_alnum(line.byte(stop)) { return .None }
         let rest = spaces(line, stop)
-        if matches(line, rest, "app.") || matches(line, rest, "appendix") ||
+        if line.matches_at(rest, "(") || matches(line, rest, "app.") || matches(line, rest, "appendix") ||
            matches(line, rest, "annotated") { return .None }
         return .Some(stop)
     }
@@ -271,8 +317,10 @@ priv fn section(line: str, start: u64, lead: u64) -> Option<Citation> {
         hit.heading = body > end + 1 && body < line.len()
     }
     let tail = spaces(line, end)
-    if word || (sign && after_word(line, tail, "of").is_some()) {
+    if word || after_word(line, tail, "of").is_some() {
+        let before = hit.scope.clone()
         if !title_suffix(line, tail, mut hit) { return .None }
+        if !before.is_empty() && before != hit.scope { return .None }
         // "of this title" alone cannot identify the intended edition.
         // Apply the same lead-in check as for a local section sign.
         if word && hit.scope.is_empty() && start > lead && !local_sign(line[..start]) { return .None }
@@ -289,7 +337,7 @@ priv fn completion_title(line: str, marker: u64, source: SignSource) -> Option<s
     if after_word(line, tail, "of").is_some() {
         let hit = Citation { id: "", end: stop }
         if !title_suffix(line, tail, mut hit) { return .None }
-        if !source.inherited && !source.scope.is_empty() && hit.scope != source.scope { return .None }
+        if !accepts_suffix(source, hit.scope) { return .None }
         return .Some(move hit.scope)
     }
     .Some(source.scope.clone())

@@ -13,7 +13,7 @@ priv struct Citation {
 // The parser cannot choose a block until the scanner supplies the current
 // document, the surrounding block and any preceding item in a citation list.
 @derive(Copy, Eq)
-priv enum Selector { Inherit, Main, Supplement }
+priv enum Selector { Inherit, Main, Supplement, LocalMain, LocalSupplement }
 
 @derive(Copy, Eq)
 priv enum Part { Main, Supplement { index: u64 }, UnspecifiedSupplement }
@@ -66,6 +66,7 @@ priv struct Entry {
     range: heme.Range
     heading: Option<Heading> = .None
     part: Part = .Main
+    law_number: str = ""
 }
 
 // Positions in headings survive moved lines and changed citation counts.
@@ -88,19 +89,47 @@ priv struct Outline {
     // survive incremental line moves and changes to the citation count.
     shared_keys: Map<str, u64> = Map.new<str, u64>()
     supplements: Vec<u64> = []
+    supplement_numbers: Vec<str> = []
 }
 
 priv struct Target {
     scope: str
     part: Part
+    wrapped: bool = false
+    law_number: str = ""
 }
 
-// Only the last resolved citation on this line may supply a missing
-// authority. The gap includes any rejected citations in between.
+// Keep the last resolved item on this line or on the line immediately
+// above. The gap includes any rejected citations in between.
 @derive(Copy)
 priv struct Trail {
     gap: view str
     prior: Option<view Entry> = .None
+    above: Option<view Entry> = .None
+}
+
+priv fn preceding(outline: Outline, point: heme.Position) -> Option<view Entry> from { outline } {
+    let i = std.slice.partition_point(outline.entries, |entry| { entry.range.end.at_or_before(point) })
+    if i == 0 { return .None }
+    outline.entries.get_view(i - 1)
+}
+
+priv fn trail_at(doc: heme.Document, outline: Outline, line: u64, prefix: view str, after: u64,
+    last: Option<view Entry>) -> Trail from { prefix, last, outline } {
+    if surrounding_note(prefix, after) is .Some(open) {
+        let start = heme.Position { line, character: doc.encoding().units(prefix[..open]) }
+        let previous = preceding(outline, start)
+        if previous is .Some(entry) && entry.range.end.line == line && doc.line_prefix(entry.range.end) is .Some(left) {
+            return Trail { gap: prefix[left.len()..], prior: previous }
+        }
+        return Trail { gap: prefix }
+    }
+    let gap: view str = prefix[after..]
+    if last is .Some(entry) {
+        if entry.range.end.line == line { return Trail { gap, prior: last } }
+        if entry.range.end.line + 1 == line { return Trail { gap, above: last } }
+    }
+    Trail { gap }
 }
 
 priv fn entry_scope(e: Entry) -> view str from { e } {
@@ -110,8 +139,8 @@ priv fn entry_scope(e: Entry) -> view str from { e } {
 
 priv fn target(scope: view str, selector: Selector, local: str, block: u64) -> Target {
     let part: Part = match selector {
-        .Supplement if block == 0 || !scope.is_empty() => .UnspecifiedSupplement,
-        .Main => .Main,
+        .Supplement | .LocalSupplement if block == 0 || !scope.is_empty() => .UnspecifiedSupplement,
+        .Main | .LocalMain => .Main,
         _ if block > 0 => .Supplement(block),
         _ => .Main,
     }
@@ -138,7 +167,8 @@ priv fn caption(doc: heme.Document, number: u64, line: str, end: u64) -> str {
 
 // Only visit likely starts, and count each span of UTF-8 at most once
 // when converting positions. No rescan of the whole prefix per citation.
-priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: str, lead: u64, block: u64) {
+priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: str, lead: u64, block: u64,
+    seed: Option<view Entry>) {
     let jp = doc.language_id() == "jplaw"
     let enc = doc.encoding()
     let at = lead
@@ -155,15 +185,15 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
                 continue
             }
         }
-        let prior: Option<view Entry> = if prev > 0 { outline.entries.get_view(outline.entries.len() - 1) } else { .None }
-        let trail = Trail { gap: line[prev..at], prior }
         let parsed = if jp { article(line, at, lead) } else { section(line, at, lead) }
         let .Some(hit) = parsed else {
             at += if jp { "第".len() } else { 1 }
             continue
         }
+        let last = if outline.entries.is_empty() { seed } else { outline.entries.get_view(outline.entries.len() - 1) }
+        let trail = trail_at(doc, outline, number, line[..at], prev, last)
         let owner = if jp {
-            let candidate = article_target(hit.scope, hit.selector, outline.scope, block, trail)
+            let candidate = article_source(doc, number, hit.scope, hit.selector, outline.scope, block, trail)
             let .Some(qualified) = candidate else { at = hit.end; continue }
             move qualified
         } else {
@@ -173,7 +203,12 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
                     continue
                 }
                 if source.wrapped { hit.heading = false }
-                if hit.selector is .Inherit { hit.scope = move source.scope }
+                if hit.selector is .Inherit {
+                    hit.scope = move source.scope
+                } else if !accepts_suffix(source, hit.scope) {
+                    at = hit.end
+                    continue
+                }
             }
             target(hit.scope, .Main, outline.scope, 0)
         }
@@ -182,8 +217,8 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
         column += enc.units(line[at..hit.end])
         let end = heme.Position { line: number, character: column }
         let key = "${owner.scope}#${hit.id}"
-        let entry = Entry { key, part: owner.part, range: heme.Range { start, end } }
-        if hit.heading {
+        let entry = Entry { key, part: owner.part, law_number: move owner.law_number, range: heme.Range { start, end } }
+        if hit.heading && !owner.wrapped {
             let detail = caption(doc, number, line, hit.end)
             entry.heading = .Some(Heading { label: line[at..hit.end].clone(), detail })
             if entry.part is .Main && !outline.scope.is_empty() && !outline.shared_keys.contains(entry.key) {
@@ -215,10 +250,11 @@ priv fn scan(doc: heme.Document) -> Outline {
         }
         if doc.language_id() == "jplaw" && supplement_label_end(line, lead).is_some() {
             outline.supplements.push(number)
+            outline.supplement_numbers.push(supplement_number(line).to_owned())
             continue
         }
         let block = outline.supplements.len()
-        scan_line(mut outline, doc, number, line, lead, block)
+        scan_line(mut outline, doc, number, line, lead, block, .None)
     }
     outline.repeats = repeated_headings(outline)
     outline

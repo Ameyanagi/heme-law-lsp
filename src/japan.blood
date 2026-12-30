@@ -24,9 +24,8 @@ priv fn list_join(text: str) -> bool {
     while at < text.len() {
         let old = at
         if text.matches_at(at, "（") || text.matches_at(at, "(") {
-            let close = if text.matches_at(at, "（") { "）" } else { ")" }
-            let .Ok(end) = try text.find_from(close, at) else { return false }
-            at = end + close.len()
+            let .Some(end) = note_end(text, at) else { return false }
+            at = end
         } else if text.matches_at(at, "第") {
             at = ordinal_end(text, at, "項")
             at = ordinal_end(text, at, "号")
@@ -153,7 +152,16 @@ priv fn act_before(prefix: str) -> Option<Authority> {
         }
         let name = s[start..]
         if selector is .Inherit { selector = .Main }
-        if name == "本法" || name == "この法律" { return .Some(Authority { selector }) }
+        if name == "本法" || name == "この法律" {
+            selector = if selector is .Supplement { .LocalSupplement } else { .LocalMain }
+            return .Some(Authority { selector })
+        }
+        // Relative names cannot identify a draft. Keep them separate
+        // from real JP: keys so a literal header cannot create a match.
+        if name == "同法" || name == "同令" || name == "同法律" || name == "同政令" ||
+           name == "同省令" || name == "同規則" || name == "同条例" || name == "同条約" {
+            return .Some(Authority { scope: "REL:$name", selector })
+        }
         return .Some(Authority { scope: "JP:$name", selector })
     }
     if s.len() < caption.len() { return .None }
@@ -176,37 +184,111 @@ priv fn local_article_gap(text: str) -> bool {
     }
 }
 
+priv fn contains_article(text: str) -> bool {
+    let at = 0u64
+    while (try text.find_from("第", at)) is .Ok(next) {
+        let end = ordinal_end(text, next, "条")
+        if end > next && !compound_after_article(text, end) { return true }
+        at = next + "第".len()
+    }
+    false
+}
+
 // 本則 and 附則 select a part without cancelling the act in a list.
 // A new act name, 本法 or a sentence boundary ends that association.
 priv fn article_target(scope: str, selector: Selector, local: str, block: u64, trail: Trail) -> Option<Target> {
     let ordinary = target(scope, selector, local, block)
-    if !scope.is_empty() { return .Some(move ordinary) }
+    if selector is .Supplement | .LocalSupplement {
+        let number = supplement_number(trail.gap)
+        if !number.is_empty() {
+            ordinary.part = .UnspecifiedSupplement
+            ordinary.law_number = number.to_owned()
+        }
+    }
+    if !scope.is_empty() || selector is .LocalMain || selector is .LocalSupplement { return .Some(move ordinary) }
     let (part, stop) = part_before(trail.gap)
     let gap = trail.gap[..stop]
     if selector is .Main && part is .Inherit { return .Some(move ordinary) }
-    let sentence = if (try gap.rfind("。")) is .Ok(i) { i + "。".len() } else { 0 }
+    let sentence = sentence_start(gap, true)
     let rest = gap[sentence..]
-    let at = 0u64
-    while (try rest.find_from("第", at)) is .Ok(next) {
-        if ordinal_end(rest, next, "条") > next { return .None }
-        at = next + "第".len()
-    }
     if sentence == 0 && trail.prior is .Some(e) {
         let previous = entry_scope(e)
         if list_join(gap) {
-            if selector is .Inherit { return .Some(Target { scope: previous.to_owned(), part: e.part }) }
-            if previous != local { return .Some(target(previous, selector, local, block)) }
+            if selector is .Inherit {
+                return .Some(Target { scope: previous.to_owned(), part: e.part, law_number: e.law_number.clone() })
+            }
+            if previous != local {
+                ordinary.scope = previous.to_owned()
+                if selector is .Supplement { ordinary.part = .UnspecifiedSupplement }
+            }
             return .Some(move ordinary)
         } else if previous != local || (selector is .Inherit && e.part != ordinary.part) {
             return .None
         }
     }
-    if !local_article_gap(rest) { return .None }
+    if contains_article(rest) || !local_article_gap(rest) { return .None }
     .Some(move ordinary)
+}
+
+// A wrap can separate a name from the article or split a joined list.
+// A complete rejected article on the previous line also matters. It
+// must not allow a trailing connector to restore a local reference.
+priv fn article_bridge(doc: heme.Document, line: u64, local: str, trail: Trail) -> Option<str> {
+    if line == 0 || trail.prior.is_some() { return .None }
+    let (_, stop) = part_before(trail.gap)
+    let head = trim_end(trail.gap[..stop])
+    if !head.is_empty() && !list_join(head) { return .None }
+    let raw = doc.line(line - 1)?
+    let lead = line_lead(raw, line - 1)
+    let left = trim_end(raw[lead..])
+    if left.is_empty() || left.ends_with("。") || !act_header(left).is_empty() ||
+       supplement_label_end(raw, lead).is_some() || caption_before(doc, line).is_some() { return .None }
+    if trail.above is .Some(entry) {
+        if entry.heading.is_some() { return .None }
+        let end = doc.line_prefix(entry.range.end)?.len()
+        let tail = trim_end(raw[end..])
+        let together = "$tail${trail.gap}"
+        if entry_scope(entry) == local && act_before(tail) is .Some(name) &&
+           name.scope.is_empty() && name.selector is .Inherit && !contains_article(tail) &&
+           !list_join("$tail$head") { return .None }
+        return .Some(move together)
+    }
+    if act_before(left) is .Some(name) && name.scope.is_empty() && name.selector is .Inherit && !contains_article(left) {
+        // A stray marker or an independent heading is not a qualifier.
+        // An adjacent kanji noun or 旧 can name another text or edition.
+        if left == "第" || local_article_gap(left) { return .None }
+        for suffix in ["編", "章", "節", "款", "目"] {
+            if ordinal_end(left, 0, suffix) > 0 { return .None }
+        }
+        let plain = without_particle(left)
+        if plain.is_empty() { return .None }
+        let last = std.text.decode_char(plain, plain.floor_char_boundary(plain.len() - 1)).c
+        if last < 0x4e00 || last > 0x9fff { return .None }
+    }
+    .Some("$left${trail.gap}")
+}
+
+priv fn article_source(doc: heme.Document, number: u64, scope: str, selector: Selector,
+    local: str, block: u64, trail: Trail) -> Option<Target> {
+    if scope.is_empty() && !(selector is .LocalMain | .LocalSupplement) &&
+       article_bridge(doc, number, local, trail) is .Some(joined) {
+        let source = act_before(joined)?
+        let together = Trail { gap: joined, prior: trail.above }
+        let result = article_target(source.scope, source.selector, local, block, together)?
+        result.wrapped = true
+        return .Some(move result)
+    }
+    article_target(scope, selector, local, block, trail)
 }
 
 priv fn branch_at(line: str, at: u64) -> bool {
     line.matches_at(at, "の") || line.matches_at(at, "ノ")
+}
+
+// In 第一条件 and 第二条約 the 条 begins a noun.
+priv fn compound_after_article(line: str, at: u64) -> bool {
+    line.matches_at(at, "件") || line.matches_at(at, "約") ||
+    line.matches_at(at, "例") || line.matches_at(at, "項")
 }
 
 // A fraction such as の三分の一 or the phrase の一部 starts prose.
@@ -227,6 +309,7 @@ priv fn article(line: str, start: u64, lead: u64) -> Option<Citation> {
     let n = numeral(line[digits..stop])?
     let id = "$n"
     let end = stop + "条".len()
+    if compound_after_article(line, end) { return .None }
     while branch_at(line, end) {
         let .Some(to) = branch_end(line, end) else { break }
         let part = numeral(line[end + "の".len()..to])?

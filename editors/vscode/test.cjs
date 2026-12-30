@@ -220,6 +220,56 @@ async function linkedDrafts() {
   await closeUntitled(source)
 }
 
+async function checkAuthority(language) {
+  const japanese = language === 'jplaw'
+  const create = async content => {
+    const doc = await vscode.workspace.openTextDocument({ language, content })
+    await vscode.window.showTextDocument(doc, { preview: false })
+    return doc
+  }
+  const target = await create(japanese
+    ? '法令名：星灯法\n第一条　点灯。\n第二条　灯火。'
+    : 'Title 98\n§ 101. Origin\n§ 102. Remote')
+  const heading = japanese ? '第２条' : '§102'
+  const header = japanese ? '法令名：星舟法\n第２条　星舟。\n' : 'Title 99\n§102. Local\n'
+  const citation = japanese ? '第二条' : '§ 102'
+  const detail = japanese ? '灯火。' : 'Remote'
+  const leads = japanese
+    ? ['星灯法第一条（第三項を除く。）及び', '手続は、星灯法\n', '星灯法第一条及び\n']
+    : ['98 U.S.C. § 101 et seq. and ', '98 U.S.C. § 101 (Supp. V) and ', '98 U.S.C. § 101,\n']
+  const rejected = japanese ? '手続は、契約書\n' : 'Pub. L. 110-5,\n'
+  let prefix = leads[0]
+  const source = await create(header + prefix + citation + (japanese ? 'を参照。' : '. Stat text'))
+  const suggestions = async () => {
+    const caret = at(source, citation).translate(0, citation.length - 1)
+    const result = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', source.uri, caret)
+    return result.items.filter(item => item.kind === vscode.CompletionItemKind.Reference)
+  }
+  for (const next of leads) {
+    if (next !== prefix) await replace(source, prefix, next)
+    prefix = next
+    await definition(source, citation, target, citation)
+    await references(target, citation, source, citation)
+    await hover(source, citation, detail)
+    const items = await suggestions()
+    assert.ok(items.some(item => item.label === citation && item.detail === detail))
+    assert.ok(items.every(item => item.label !== heading))
+  }
+  await replace(source, prefix, rejected)
+  assert.equal((await ask('Definition', source, citation)).length, 0)
+  assert.equal((await ask('Reference', source, citation)).length, 0)
+  assert.equal((await suggestions()).length, 0)
+  await outline(source, [heading])
+  await diagnostics(source)
+  if (japanese) {
+    await append(source, '\n同法第０２条を参照。')
+    await hover(source, '第０２条', '法令名を明記')
+    assert.equal((await ask('Definition', source, '第０２条')).length, 0)
+  }
+  await closeUntitled(source)
+  await closeUntitled(target)
+}
+
 async function tryLanguagePicker(language) {
   const { notes, labels } = examples[language]
   const plain = await open(notes, 'plaintext')
@@ -260,6 +310,7 @@ async function exampleSuite(first, plain) {
   const initial = settings(plain)
   const languages = first === 'uslaw' ? ['uslaw', 'jplaw'] : ['jplaw', 'uslaw']
   for (const language of languages) await tryExample(language, plain)
+  for (const language of languages) await checkAuthority(language)
   await linkedDrafts()
   assert.deepEqual(settings(plain), initial, 'example commands must leave plaintext settings unchanged')
   for (const language of languages) await tryLanguagePicker(language)
@@ -277,7 +328,7 @@ async function exampleSuite(first, plain) {
     provider.dispose()
   }
   assert.equal(vscode.workspace.isTrusted, false)
-  console.log('Heme Law passed cold commands, unsaved drafts, linked notices, language switching and scoped settings')
+  console.log('Heme Law passed cold commands, authority changes, linked notices, language switching and scoped settings')
 }
 
 exports.run = async function () {
@@ -329,6 +380,14 @@ exports.run = async function () {
   assert.deepEqual(groups.map(s => s.name), ['第一条', '第十三条ノ二', '附　則', '附 則'])
   assert.deepEqual(groups[2].children.map(s => s.name), ['第一条', '第二条'])
   assert.deepEqual(groups[3].children.map(s => s.name), ['第一条'])
+  await diagnostics(supplements)
+  await append(supplements, '\n附則（令和九年法律第九十八号）第０１条を参照。\n附則（令和五年法律第一号）第００１条を参照。')
+  await hover(supplements, '第０１条', '二回目の観測')
+  assert.equal((await ask('Definition', supplements, '第００１条')).length, 0)
+  await hover(supplements, '第００１条', '法令番号と条番号')
+  await replace(supplements, '（令和九年法律第九十八号）　抄', '（令和五年法律第一号）　抄')
+  assert.equal((await ask('Definition', supplements, '第０１条')).length, 0)
+  await hover(supplements, '第００１条', '二回目の観測')
   await diagnostics(supplements)
 
   await replace(station, 'Title 98', 'Title 99')
