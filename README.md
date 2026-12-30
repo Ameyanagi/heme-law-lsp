@@ -158,11 +158,12 @@ logic and sibling unit tests live in [src/](src/) in Blood.
 
 ```sh
 blood check --frozen
-blood test --frozen
+blood test --frozen --engine vm
+blood test --frozen --engine native
 blood test --frozen --release
 blood test --frozen --asan
 blood test --frozen --ubsan
-blood test --frozen -k 'Partial citations' -k 'Completion ranges' --fuzz 1024
+blood test --frozen -k 'Partial citations' -k 'Completion ranges' -k 'Incremental indices' --fuzz 256
 blood lint --frozen
 scripts/test-vscode.sh
 scripts/package-vsix.sh
@@ -181,13 +182,36 @@ remains in Restricted Mode.
 
 ### Using Heme
 
-Heme applies incremental changes in order and negotiates UTF-8, UTF-16 or
-UTF-32 positions. The service rebuilds the changed document's index and
-only refreshes peers when its set of shared headings changes. The removal
-callback clears stale conflicts on close or loss of synchronization.
-Duplicate warnings link to the first heading in the same part of the
-document. The completion provider borrows the line prefix from Heme to
-find the cursor's byte position without splitting a Unicode character.
+Heme applies edits in order and negotiates UTF-8, UTF-16 or UTF-32
+positions. Completion borrows the resolved line prefix from Heme.
+On a change, `Document.changes_since` compares the committed document
+with `Context.previous`. The server rescans the changed lines and the
+next line, which can depend on a Japanese caption or a wrapped US
+qualifier. When line or citation counts change, the index shifts the
+remaining positions. Byte-identical changes reuse the whole index.
+
+Changing the first nonblank line, crossing a supplement marker or
+changing the sequence of heading keys triggers a full scan. Opening
+a draft and recovering from a lost edit also start with a full scan.
+The server refreshes peers only when their shared heading sets may
+have changed. It updates duplicate links from the current heading
+positions and clears conflicts when an editor closes or loses a draft.
+
+The [incremental tests](src/incremental_tests.blood) compare the index
+after each randomized edit with a fresh scan. A separate test compares
+diagnostic messages byte for byte against a server that always rebuilds.
+
+### Measure edits
+
+Run `blood bench --frozen --samples 21 --warmup-ms 250 --min-ms 60`.
+The [Blood benchmarks](bench/edits.blood) open synthetic drafts with
+1,200 headings and 4,801 lines. Each pair sends identical ranged edits
+through Heme in memory. Compare `_edits` with `_full` for one-line
+changes in each language and for inserting and removing a Japanese line
+with an extra citation. Timings include document updates and diagnostic
+publication. Initial indexing, transport and VS Code rendering are outside
+the timer. Snapshot comparison and shifting later entries can still cost
+time proportional to the document size.
 
 ## License
 

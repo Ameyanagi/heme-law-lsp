@@ -31,7 +31,7 @@ jobs:
       - run: blood test --frozen --release
       - run: blood test --frozen --asan
       - run: blood test --frozen --ubsan
-      - run: blood test --frozen -k 'Partial citations' -k 'Completion ranges' --fuzz 256
+      - run: blood test --frozen -k 'Partial citations' -k 'Completion ranges' -k 'Incremental indices' --fuzz 256
       - run: blood lint --frozen
       - run: scripts/ci-editor.sh
       - name: Enable the Chrome sandbox on the disposable editor

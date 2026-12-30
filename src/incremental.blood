@@ -1,0 +1,84 @@
+namespace lawls
+
+// Move the replacement into the old slots. If its size differs, rotate
+// the surplus to or from the tail once. The common case leaves the tail
+// untouched, including all its owned strings.
+priv fn replace_entries(mut entries: Vec<Entry>, first: u64, after: u64, move next: Vec<Entry>) {
+    let n = entries.len()
+    let at = first
+    for e in move next {
+        if at < after { entries[at] = move e } else { entries.push(move e) }
+        at += 1
+    }
+    if at < after {
+        std.slice.rotate(mut entries, at, after, n)
+        entries.truncate(n - (after - at))
+    } else if at > after {
+        let end = entries.len()
+        std.slice.rotate(mut entries, after, n, end)
+    }
+}
+
+// Entries use absolute line numbers. Heading indices address the entry
+// vector, so only a change in citation count shifts subsequent indices.
+priv fn patch(mut index: Outline, move replacement: Outline, change: heme.LineChange, block: u64) -> bool {
+    let first = std.slice.partition_point(index.entries, |e| { e.range.start.line < change.start })
+    let after = std.slice.partition_point(index.entries, |e| { e.range.start.line < change.previous_end })
+    let head = std.slice.partition_point(index.headings, |i| { i < first })
+    let tail = std.slice.partition_point(index.headings, |i| { i < after })
+    if tail - head != replacement.headings.len() { return false }
+    for i in 0..replacement.headings.len() {
+        let old = index.entries[index.headings[head + i]]
+        let new = replacement.entries[replacement.headings[i]]
+        if old.key != new.key || old.part != new.part { return false }
+    }
+
+    // All checks precede the first mutation. The unchanged heading keys
+    // and parts mean that cached cross-document conflicts are still valid.
+    let next = first + replacement.entries.len()
+    replace_entries(mut index.entries, first, after, move replacement.entries)
+    for i in 0..replacement.headings.len() { index.headings[head + i] = first + replacement.headings[i] }
+    if next != after {
+        for i in tail..index.headings.len() { index.headings[i] = index.headings[i] - after + next }
+    }
+    if change.end != change.previous_end {
+        for i in next..index.entries.len() {
+            let line = index.entries[i].range.start.line - change.previous_end + change.end
+            index.entries[i].range.start.line = line
+            index.entries[i].range.end.line = line
+        }
+        for i in block..index.supplements.len() {
+            index.supplements[i] = index.supplements[i] - change.previous_end + change.end
+        }
+    }
+    true
+}
+
+// Reuse is valid only after an unchanged first nonblank line and within
+// one numbering sequence. Returning false leaves the old index intact.
+priv fn reuse(mut index: Outline, previous: heme.Document, doc: heme.Document) -> bool {
+    if index.uri != doc.uri() || previous.uri() != doc.uri() || previous.language_id() != doc.language_id() ||
+       previous.encoding() != doc.encoding() { return false }
+    let .Some(change) = doc.changes_since(previous) else { return true }
+    let .Some(first) = index.first else { return false }
+    if change.start <= first { return false }
+    let block = std.slice.partition_point(index.supplements, |line| { line < change.start })
+    let marker = index.supplements.get_view(block) ?? previous.line_count()
+    if marker < change.previous_end { return false }
+
+    // A Japanese caption or a wrapped US qualifier can affect the first
+    // unchanged line. Neither can carry through a supplement marker.
+    if change.previous_end < marker {
+        change.previous_end += 1
+        change.end += 1
+    }
+    let replacement = Outline { uri: "", scope: index.scope.clone() }
+    for number in change.start..change.end {
+        let .Some(line) = doc.line(number) else { return false }
+        let lead = line_lead(line, number)
+        if lead == line.len() { continue }
+        if doc.language_id() == "jplaw" && supplement_label_end(line, lead).is_some() { return false }
+        scan_line(mut replacement, doc, number, line, lead, block)
+    }
+    patch(mut index, move replacement, change, block)
+}

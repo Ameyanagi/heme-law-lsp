@@ -54,11 +54,13 @@ priv fn trim_end(text: str) -> view str from { text } {
     text[..i]
 }
 
+@derive(Eq)
 priv struct Heading {
     label: str
     detail: str
 }
 
+@derive(Eq)
 priv struct Entry {
     key: str
     range: heme.Range
@@ -66,11 +68,21 @@ priv struct Entry {
     part: Part = .Main
 }
 
+// Positions in headings survive moved lines and changed citation counts.
+// Recalculate their ranges when publishing each document version.
+@derive(Copy, Eq)
+priv struct Repeat {
+    first: u64
+    repeated: u64
+}
+
 priv struct Outline {
     uri: str
+    first: Option<u64> = .None
     scope: str = ""
     entries: Vec<Entry> = []
     headings: Vec<u64> = []
+    repeats: Vec<Repeat> = []
     shared_keys: Set<str> = Set.new<str>()
     supplements: Vec<u64> = []
 }
@@ -123,7 +135,7 @@ priv fn caption(doc: heme.Document, number: u64, line: str, end: u64) -> str {
 
 // Only visit likely starts, and count each span of UTF-8 at most once
 // when converting positions. No rescan of the whole prefix per citation.
-priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: str, lead: u64) {
+priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: str, lead: u64, block: u64) {
     let jp = doc.language_id() == "jplaw"
     let enc = doc.encoding()
     let at = lead
@@ -148,7 +160,7 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
             continue
         }
         let owner = if jp {
-            let candidate = article_target(hit.scope, hit.selector, outline.scope, outline.supplements.len(), trail)
+            let candidate = article_target(hit.scope, hit.selector, outline.scope, block, trail)
             let .Some(qualified) = candidate else { at = hit.end; continue }
             move qualified
         } else {
@@ -183,13 +195,12 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
 priv fn scan(doc: heme.Document) -> Outline {
     let outline = Outline { uri: doc.uri().to_owned() }
     if doc.language_id() != "jplaw" && doc.language_id() != "uslaw" { return outline }
-    let first = true
     for number in 0..doc.line_count() {
         let .Some(line) = doc.line(number) else { continue }
         let lead = line_lead(line, number)
         if lead == line.len() { continue }
-        if first {
-            first = false
+        if outline.first.is_none() {
+            outline.first = .Some(number)
             outline.scope = if doc.language_id() == "jplaw" {
                 act_header(line[lead..])
             } else {
@@ -201,8 +212,10 @@ priv fn scan(doc: heme.Document) -> Outline {
             outline.supplements.push(number)
             continue
         }
-        scan_line(mut outline, doc, number, line, lead)
+        let block = outline.supplements.len()
+        scan_line(mut outline, doc, number, line, lead, block)
     }
+    outline.repeats = repeated_headings(outline)
     outline
 }
 
@@ -219,29 +232,39 @@ priv fn entry_at(outline: Outline, pos: heme.Position, mode: Selection) -> Optio
     .None
 }
 
-priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {
-    let problems: Vec<heme.Diagnostic> = []
-    let first = Map.new<str, heme.Range>()
+priv fn repeated_headings(outline: Outline) -> Vec<Repeat> {
+    let repeats: Vec<Repeat> = []
+    let first = Map.new<str, u64>()
     let part = Part.Main
-    for i in outline.headings {
-        let e = outline.entries[i]
+    for i in 0..outline.headings.len() {
+        let e = outline.entries[outline.headings[i]]
         if part != e.part {
             first.clear()
             part = e.part
         }
         if first.get_view(e.key) is .Some(original) {
-            let line = original.start.line + 1
-            problems.push(heme.Diagnostic {
-                range: e.range, severity: .Warning, source: .Some("lawls"), code: .Some("duplicate-heading")
-                message: "Duplicate heading. The same number appears on line $line."
-                related_information: [heme.RelatedInformation {
-                    location: heme.Location { uri: outline.uri.clone(), range: original }
-                    message: "First heading in this part"
-                }]
-            })
+            repeats.push(Repeat { first: original, repeated: i })
         } else {
-            first.insert(e.key.clone(), e.range)
+            first.insert(e.key.clone(), i)
         }
+    }
+    repeats
+}
+
+priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {
+    let problems: Vec<heme.Diagnostic> = []
+    for pair in outline.repeats {
+        let original = outline.entries[outline.headings[pair.first]].range
+        let range = outline.entries[outline.headings[pair.repeated]].range
+        let line = original.start.line + 1
+        problems.push(heme.Diagnostic {
+            range, severity: .Warning, source: .Some("lawls"), code: .Some("duplicate-heading")
+            message: "Duplicate heading. The same number appears on line $line."
+            related_information: [heme.RelatedInformation {
+                location: heme.Location { uri: outline.uri.clone(), range: original }
+                message: "First heading in this part"
+            }]
+        })
     }
     problems
 }

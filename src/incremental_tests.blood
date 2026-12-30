@@ -1,0 +1,104 @@
+namespace lawls
+
+priv fn compare_scan(index: Outline, doc: heme.Document) needs { std.test.Asserts } {
+    let fresh = scan(doc)
+    std.test.assert_msg(index.uri == fresh.uri && index.first == fresh.first, "document identity")
+    std.test.assert_eq_str("scope", index.scope, fresh.scope)
+    std.test.assert_msg(index.entries == fresh.entries, "entries, captions, parts and ranges")
+    std.test.assert_msg(index.headings == fresh.headings, "heading positions")
+    std.test.assert_msg(index.repeats == fresh.repeats, "duplicate pairs")
+    std.test.assert_msg(index.supplements == fresh.supplements, "supplement positions")
+    std.test.assert_msg(same_keys(index.shared_keys, fresh.shared_keys), "shared keys")
+}
+
+test "Local edits reuse entries through line and citation insertions, removals and caption edits" {
+    let start = "法令名：星図法\r\n第一条　星。\n"
+    let end = "第二条　空。\n附 則\n第一条　最初。\n第一条を参照。\n附則\n第一条　次。"
+    let previous = sample("jplaw", "${start}（見出し）\n$end", .Utf16)
+    let index = scan(previous)
+    for middle in ["（見出し）\n", "（星空）\n", "🪐 第一条及び第二条。\r\n（星空）\r",
+                   "第一条を参照。\n", "", "（新しい表題）\r\n"] {
+        let next = sample("jplaw", "$start$middle$end", .Utf16)
+        assert reuse(mut index, previous, next)
+        compare_scan(index, next)
+        previous = move next
+    }
+    let last = sample("jplaw", previous.text().to_owned().replace("第一条を参照。", "本則第二条及び第一条を参照。"), .Utf16)
+    assert reuse(mut index, previous, last)
+    compare_scan(index, last)
+}
+
+test "A wrapped US reference is rescanned when only its source changes" {
+    let previous = sample("uslaw", "Title 99\nSee 98 U.S.C.\n§ 102(a).\n§ 103. Local", .Utf8)
+    let index = scan(previous)
+    for prefix in ["See 97 U.S.C.", "42 C.F.R.", "See", "See 98 U.S.C."] {
+        let next = sample("uslaw", "Title 99\n$prefix\n§ 102(a).\n§ 103. Local", .Utf8)
+        assert reuse(mut index, previous, next)
+        compare_scan(index, next)
+        previous = move next
+    }
+}
+
+test "Rebuild when changes can affect identities elsewhere and leave the old scan intact" {
+    let original = "\n法令名：星図法\n第一条　本文。\n附則\n第一条　追加。"
+    let doc = sample("jplaw", original, .Utf16)
+    let index = scan(doc)
+    for change in [("星図法", "観測法"), ("法令名", "見出し"), ("\n法令名", "本文\n法令名"),
+                   ("附則", ""), ("附則", "附 則\n附則"), ("第一条　本文", "第二条　本文")] {
+        let next = sample("jplaw", original.replace(change.0, change.1), .Utf16)
+        assert !reuse(mut index, doc, next)
+        compare_scan(index, doc)
+    }
+}
+
+test "Incremental indices match fresh scans after arbitrary Unicode edits" (seed: u64, mut t: std.Tape) {
+    let enc: heme.Encoding = match seed % 3 { 0 => .Utf8, 1 => .Utf16, _ => .Utf32 }
+    let language = if t.pick(2) == 0 { "jplaw" } else { "uslaw" }
+    let jp = "法令名：星図法\r\n（星）\n第一条　夜。\r第一条及び第二条。\n第二条　空。\n附　則\n第一条　月。\n附則第一条。"
+    let us = "Title 99\r\n§ 1. Night\rSee 98 U.S.C.\n§ 102(a).\nSee § 1 and § 2.\r\n§ 2. Sky\n§ 2. Duplicate\n"
+    let pieces = ["", "\n", "\r", "\r\n", " ", "　", "🪐", "α", "漢", "法令名：星図法", "Title 98", "（星）\n",
+                  "附則\n", "第一条　星。", "附則第一条", "本則", "第１２条ノ二", "及び第三条。", "星灯法",
+                  "§ 1. Test", "§ 102‑a", "See 97 USC\r", "42 C.F.R.\n", " and § 1", "\u{feff}", "。", "4"]
+    let previous = sample(language, if language == "jplaw" { jp } else { us }, enc)
+    let index = scan(previous)
+    for _ in 0..12 {
+        let old = previous.text()
+        let from = old.floor_char_boundary(t.pick(old.len() + 1))
+        let length = std.num.min(18, old.len() - from)
+        let to = old.floor_char_boundary(from + t.pick(length + 1))
+        let part = pieces[t.pick(pieces.len())]
+        let next = sample(language, "${old[..from]}$part${old[to..]}", enc)
+        if !reuse(mut index, previous, next) { index = scan(next) }
+        compare_scan(index, next)
+        previous = move next
+    }
+}
+
+test "Versioned diagnostics match a full rebuild through peer edits, invalidation and recovery" {
+    let live = server()
+    let baseline = heme.Server.new(move Library {}, move heme.Handlers<Library> {
+        analyze: .Some(rebuild), removed: .Some(removed)
+    })
+    let init = INIT.replace("{}", r#"{"textDocument":{"publishDiagnostics":{"relatedInformation":true}}}"#)
+    let _ = live.handle(init)?
+    let _ = baseline.handle(init)?
+    let header = "法令名：星図法\n"
+    let body = "第一条　本文。\n注記。\n第１条　重複。\n附則\n第一条　追加。\n第１条　再掲。"
+    let ranged = r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///a","version":4},"contentChanges":[{"range":{"start":{"line":2,"character":1},"end":{"line":2,"character":2}},"text":"０１"},{"range":{"start":{"line":3,"character":0},"end":{"line":3,"character":0}},"text":"第一条。\r\n"}]}}"#
+    let invalid = ranged.replace(r#""version":4"#, r#""version":8"#).replace(r#""line":2"#, r#""line":99"#)
+    let revised = "$header（草稿）\r\n$body"
+    let steps = [
+        READY, opened("a", "jplaw", "$header$body"), opened("b", "jplaw", "${header}第一条　別の草稿。"),
+        replace_draft("a", 2, revised), replace_draft("a", 3, revised), ranged,
+        replace_draft("a", 5, revised.replace("追加。", "本文に従う。\n本則第一条を参照。")),
+        replace_draft("a", 6, "${header}第二条　改訂。"), replace_draft("a", 7, revised),
+        invalid, replace_draft("a", 9, revised), replace_draft("a", 10, revised.replace("星図法", "星灯法")),
+        replace_draft("a", 11, revised), CLOSE
+    ]
+    for step in steps {
+        let actual = live.handle(step)?
+        let expected = baseline.handle(step)?
+        assert actual.len() == expected.len()
+        for i in 0..actual.len() { assert actual[i].to_str()? == expected[i].to_str()? }
+    }
+}

@@ -20,8 +20,9 @@ function ask(kind, doc, fragment) {
   return vscode.commands.executeCommand('vscode.execute' + kind + 'Provider', doc.uri, ...positions)
 }
 
-async function definition(doc, fragment, target, expected) {
-  const matches = await ask('Definition', doc, fragment)
+async function definition(doc, fragment, target, expected, offset = 0) {
+  const point = doc.positionAt(doc.offsetAt(at(doc, fragment)) + offset)
+  const matches = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', doc.uri, point)
   assert.equal(matches.length, 1, fragment)
   const hit = matches[0]
   assert.equal((hit.targetUri || hit.uri).toString(), target.uri.toString())
@@ -157,8 +158,26 @@ exports.run = async function () {
   await outline(jp, ['第一条', '第十二条の二', '第十三条'])
   await complete(us, '§ 10', '', '§ 102a–2')
   await complete(us, '§ 1', '01(a)(2).', '§ 102a–2', '(a)(2).')
+  await complete(us, '§ 102a-', '. See the map.', '§ 102a–2', '. See the map.')
+  await complete(us, '§ ', ' of title 98.', '§ 101', ' of title 98.')
   await complete(jp, '第１２条の', '', '第十二条の二')
   await complete(jp, '第１２', '条の２第一項に従う。', '第十二条の二', '第一項に従う。')
+
+  await append(us, '\nSee 98 U.S.C. § 101 and § 101(b).\nSee 98 U.S.C.\n§ 101(c).')
+  await definition(us, '§ 101(b)', station, '§ 101', '§ 101(b)'.length)
+  await definition(us, '§ 101(c)', station, '§ 101')
+  await replace(us, 'See 98 U.S.C.\n', 'See 42 C.F.R.\n')
+  assert.equal((await ask('Definition', us, '§ 101(c)')).length, 0)
+  await replace(us, 'See 42 C.F.R.\n', 'The rule is stated in\n')
+  await definition(us, '§ 101(c)', us, '§ 101')
+  await outline(us, ['§ 101', '§ 102a–2'])
+
+  await append(jp, '\n星灯法第一条第一項若しくは第二項又は第２条を参照する。\n星灯法（案）第二条及び第１３条を参照する。')
+  await definition(jp, '第２条', lantern, '第二条')
+  assert.equal((await ask('Definition', jp, '第１３条')).length, 0)
+  await replace(jp, '（星図の用意）', '第一条を参照。\n（星図の更新）')
+  await hover(jp, '第１２条の２第一項', '星図の更新')
+  await references(jp, '第十二条の二', lantern, '第十二条の二')
   assert.equal(vscode.workspace.isTrusted, false)
   console.log('Heme Law passed US and Japanese navigation, outline, completion and live diagnostics in Restricted Mode')
 }

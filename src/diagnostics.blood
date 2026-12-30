@@ -56,6 +56,19 @@ priv fn refresh(mut library: Library, workspace: heme.Workspace, scope: str, mut
 
 priv fn analyze(mut library: Library, ctx: heme.Context, mut client: heme.Client) {
     let doc = ctx.document
+    if ctx.previous is .Some(old) && library.files.index_of_str_opt(doc.uri()) is .Some(i) {
+        let valid = false
+        library.files.with_value_mut(i, |mut index| { valid = reuse(mut index, old, doc) })
+        if valid {
+            publish(library, doc, mut client)
+            return
+        }
+    }
+    rebuild(mut library, ctx, mut client)
+}
+
+priv fn rebuild(mut library: Library, ctx: heme.Context, mut client: heme.Client) {
+    let doc = ctx.document
     let next = scan(doc)
     let scope = next.scope.clone()
     let changed = !next.shared_keys.is_empty()
