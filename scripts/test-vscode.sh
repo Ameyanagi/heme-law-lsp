@@ -3,7 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .blood
 profile=$(mktemp -d "$PWD/.blood/editor.XXXXXXXX")
-trap 'rm -rf "$profile" 2>/dev/null || rm -rf "$profile"' EXIT
+cleanup_profile() {
+  # Electron can finish a cache write just after the host exits.
+  local status=$?
+  if ! rm -rf -- "$profile" 2>/dev/null; then
+    rm -rf -- "$profile" || echo "Could not completely remove the test profile." >&2
+  fi
+  exit "$status"
+}
+trap cleanup_profile EXIT
 export XDG_STATE_HOME="$profile/state" XDG_CACHE_HOME="$profile/cache"
 export MESA_SHADER_CACHE_DISABLE=true
 export LAWLS_TEST_FILES="$profile/samples"
@@ -23,9 +31,16 @@ if [[ "$editor" == */bin/code && -x "${editor%/bin/code}/code" ]]; then
   editor="${editor%/bin/code}/code"
 fi
 mkdir -p "$profile/user/User"
-cat >"$profile/user/User/settings.json" <<'JSON'
-{"chat.disableAIFeatures":true,"extensions.autoUpdate":false,"update.mode":"none","telemetry.telemetryLevel":"off"}
+cat >"$profile/user-settings.json" <<'JSON'
+{
+  "chat.disableAIFeatures": true,
+  "extensions.autoCheckUpdates": false,
+  "extensions.autoUpdate": "off",
+  "update.mode": "none",
+  "telemetry.telemetryLevel": "off"
+}
 JSON
+cp "$profile/user-settings.json" "$profile/user/User/settings.json"
 extension="$PWD/editors/vscode"
 driver="$extension"
 export LAWLS_FIRST_LANGUAGE=uslaw
@@ -65,7 +80,7 @@ for suite in examples drafts; do
   export LAWLS_SUITE="$suite"
   user="$profile/$suite"
   mkdir -p "$user/User"
-  cp "$profile/user/User/settings.json" "$user/User/settings.json"
+  cp "$profile/user-settings.json" "$user/User/settings.json"
   if ! timeout 90s "${display[@]}" "$editor" \
     --user-data-dir="$user" --extensions-dir="$profile/extensions" \
     --disable-telemetry --disable-updates --disable-gpu --skip-welcome --skip-release-notes \
@@ -79,4 +94,5 @@ for suite in examples drafts; do
     echo "VS Code exited without the $suite result. Check VSCODE_BIN ($editor)." >&2
     exit 1
   }
+  cmp "$profile/user-settings.json" "$user/User/settings.json"
 done
