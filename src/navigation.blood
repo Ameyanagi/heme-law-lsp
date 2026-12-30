@@ -149,7 +149,9 @@ priv fn completion(mut library: Library, ctx: heme.Context, pos: heme.Position,
             let id = e.key[prefix.scope.len() + 1..]
             if !matching_prefix(prefix, id, h.label) { continue }
             if seen.get_view(e.key) is .Some(index) {
-                list.items[index].detail = .Some("Multiple matching headings in open drafts.")
+                list.items[index].detail = if doc.language_id() == "jplaw" {
+                    .Some("開いている草稿に同じ条番号の見出しが複数あります。")
+                } else { .Some("Multiple matching headings in open drafts.") }
                 continue
             }
             seen.insert(e.key.clone(), list.items.len())

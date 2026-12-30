@@ -10,7 +10,7 @@ test "Supplementary blocks restart numbering while preserving actual duplicate w
     let warnings = duplicates(draft)
     assert warnings.len() == 1
     assert warnings[0].range.start.line == 14
-    assert warnings[0].message.contains("line 11")
+    assert warnings[0].message.contains("11行目")
 }
 
 test "A supplement citation cannot select a main article or an unrelated amendment" {
@@ -28,7 +28,7 @@ test "A supplement citation cannot select a main article or an unrelated amendme
         assert s.handle(query("definition", number, 2))?[0].to_str()?.contains(r#""result":null"#)
         assert s.handle(query("references", number, 2))?[0].to_str()?.contains(r#""result":null"#)
     }
-    assert s.handle(query("hover", 2, 2))?[0].to_str()?.contains("supplementary")
+    assert s.handle(query("hover", 2, 2))?[0].to_str()?.contains("附則")
     assert s.handle(query("hover", 7, 0))?[0].to_str()?.contains("初回。")
     assert s.handle(query("hover", 11, 1))?[0].to_str()?.contains("後日。")
     let main = locations_in(s.handle(query("references", 1, 0))?)?
@@ -89,6 +89,7 @@ test "Outline groups each supplement under its own marker without spilling into 
     assert symbols[0].range.end.line == 3
     assert symbols[1].kind == .Namespace
     assert symbols[1].name == "附　則"
+    assert symbols[1].detail == .Some("1番目の附則")
     assert symbols[1].children.len() == 2
     assert symbols[1].children[0].selection_range.start.line == 5
     assert symbols[1].children[1].range.end.line == 8

@@ -46,6 +46,8 @@ Ordinary `.txt` files stay in their existing mode until you choose one.
 Only `file` and `untitled` documents in these modes are sent to the server.
 The language status in VS Code shows whether Heme Law is active and
 explains its local scope. If startup fails, check **Output → Heme Law**.
+Diagnostic messages, hovers and suggestion details follow the drafting
+language. You can work in Japanese with an English editor or vice versa.
 
 Text wraps in both modes. The Japanese mode allows ordinary Japanese
 characters and the full-width space U+3000 in Restricted Mode. Invisible
@@ -127,12 +129,30 @@ is optional for navigation within a single document.
 - Unqualified references stay in the same file without a header. Otherwise
   they can reach any open file with the same title number or exact act name.
   Explicit citations can reach a named draft from an unnamed file. Leave all
-  relevant drafts open. Missing targets stay silent because excerpts are common.
-- Repeated headings in one numbering sequence produce a warning. When multiple
-  named drafts define the same main-body number, each gets an informational
-  notice. Definition lists every candidate. References group uses by the
-  number and scope, without choosing an edition. Editing, closing or
-  invalidating a draft refreshes affected diagnostics.
+  relevant drafts open.
+
+### Read a citation or compare drafts
+
+Hover over a recognized citation to see whether its heading is in this
+draft or another open draft. If the heading is missing, the hover suggests
+what to check or which title or act to open. Excerpts are common, so
+missing targets do not produce warnings. A citation the scanner skips
+has no hover.
+
+The Problems panel distinguishes two situations.
+
+- A repeated heading within one numbering sequence produces a warning
+  (`duplicate-heading`) with a link to the first heading in that sequence.
+- When open drafts of the same title or act share main-body numbers, each
+  affected draft gets one informational notice (`ambiguous-heading`) at
+  the first shared heading. It counts distinct shared numbers and links
+  to one matching heading in another open draft. **F12** on a shared
+  heading lists all its candidates. **Shift+F12** groups uses by number
+  and scope without choosing an edition.
+
+For example, in the US pair change the first line of the station draft
+from `Title 98` to `Title 99`, leaving the caption intact. Both drafts
+now share § 101. Undo the edit to clear the notices.
 
 ### Japanese supplementary provisions
 
@@ -212,9 +232,10 @@ installs the VSIX in the disposable profile with the CLI, checks the
 executable against the build and runs it as an installed extension.
 A separate test driver with just a manifest gets the development path.
 Each run uses fresh profiles for command and file activation. Tests
-cover the two unsaved examples, switching languages without a text edit,
-scoped defaults and the exclusion of unrelated documents. The workspace
-stays in Restricted Mode throughout.
+cover the unsaved examples, switching languages without a text edit,
+scoped defaults, moving cross-document links and excluding unrelated
+documents. They verify that the profile settings file stays unchanged.
+The workspace stays in Restricted Mode throughout.
 
 ### Using Heme
 
@@ -229,9 +250,12 @@ remaining positions. Byte-identical changes reuse the whole index.
 Changing the first nonblank line, crossing a supplement marker or
 changing the sequence of heading keys triggers a full scan. Opening
 a draft and recovering from a lost edit also start with a full scan.
-The server refreshes peers only when their shared heading sets may
-have changed. It updates duplicate links from the current heading
-positions and clears conflicts when an editor closes or loses a draft.
+The server recomputes conflicts for a title or act when the set of
+named headings changes. For clients supporting related information,
+it also tracks one outgoing link per affected draft. When the numbers
+stay the same but a heading moves or changes width, only peers linked
+to a changed range need a new publication. Closing or invalidating a
+draft removes its links and updates remaining drafts.
 
 The [incremental tests](src/incremental_tests.blood) compare the index
 after each randomized edit with a fresh scan. A separate test compares
@@ -244,10 +268,12 @@ The [Blood benchmarks](bench/edits.blood) open synthetic drafts with
 1,200 headings and 4,801 lines. Each pair sends identical ranged edits
 through Heme in memory. Compare `_edits` with `_full` for one-line
 changes in each language and for inserting and removing a Japanese line
-with an extra citation. Timings include document updates and diagnostic
-publication. Initial indexing, transport and VS Code rendering are outside
-the timer. Snapshot comparison and shifting later entries can still cost
-time proportional to the document size.
+with an extra citation. The `jp_linked` pair opens two copies sharing
+all 1,200 numbers, with diagnostic links enabled. A body edit in that
+pair leaves both link targets in place. Timings include document updates
+and diagnostic publication. Initial indexing, transport and VS Code
+rendering are outside the timer. Snapshot comparison and shifting later
+entries can still cost time proportional to the document size.
 
 ## License
 

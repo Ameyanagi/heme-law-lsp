@@ -3,12 +3,16 @@ namespace lawls
 priv fn compare_scan(index: Outline, doc: heme.Document) needs { std.test.Asserts } {
     let fresh = scan(doc)
     std.test.assert_msg(index.uri == fresh.uri && index.first == fresh.first, "document identity")
+    std.test.assert_msg(index.japanese == fresh.japanese, "draft language")
     std.test.assert_eq_str("scope", index.scope, fresh.scope)
     std.test.assert_msg(index.entries == fresh.entries, "entries, captions, parts and ranges")
     std.test.assert_msg(index.headings == fresh.headings, "heading positions")
     std.test.assert_msg(index.repeats == fresh.repeats, "duplicate pairs")
     std.test.assert_msg(index.supplements == fresh.supplements, "supplement positions")
     std.test.assert_msg(same_keys(index.shared_keys, fresh.shared_keys), "shared keys")
+    for key in index.shared_keys.keys_view() {
+        std.test.assert_msg(index.shared_keys.get_view(key) == fresh.shared_keys.get_view(key), "first shared heading")
+    }
 }
 
 test "Local edits reuse entries through line and citation insertions, removals and caption edits" {

@@ -25,6 +25,16 @@ Without a header, unqualified references stay in the same document.
 Each Japanese `附則` heading starts a new supplementary block in Outline
 with independent article numbering.
 
+Hover over a recognized citation to preview its heading or see which
+draft to open. Missing targets leave the Problems panel quiet. Repeated
+headings in one draft get warnings. Drafts of the same title or act
+that share main-body numbers get one linked notice each.
+
+日本法令の草稿では、参照先や重複の説明を日本語で表示します。
+条番号にポインターを合わせると、参照先の見出しや開くべき草稿を
+確認できます。同じ法令名の草稿で本則の条番号が重複した場合は、
+草稿ごとに件数と参照先の例を一つ表示します。
+
 The server works offline with your open text. It cannot establish the law,
 retrieve official text, check validity or provide legal advice.
 

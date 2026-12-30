@@ -1,0 +1,79 @@
+namespace lawls
+
+@derive(std.Json)
+priv struct HoverContent { value: str }
+
+@derive(std.Json)
+priv struct HoverPacket { contents: HoverContent, range: Option<heme.Range> }
+
+priv fn hover_result(replies: Vec<std.bytes.Bytes>) -> HoverPacket fails { std.json.Bad } {
+    std.json.Cursor.new(replies[0]).field("result")?.decode<HoverPacket>()?
+}
+
+test "Japanese hover explains scope, availability and ambiguity independently of editor locale" {
+    let s = server()
+    let _ = s.handle(INIT.replace(r#""capabilities""#, r#""locale":"en-US","capabilities""#))?
+    let _ = s.handle(READY)?
+    let text = "法令名：星図法\n第一条　星図。\n星灯法第二条を参照。\n第一条を参照。\n附則第三条を参照。\n旧第一条を参照。"
+    let opened_doc = s.handle(opened("a", "jplaw", text))?
+    assert warnings_in(opened_doc, "a")?.is_empty()
+    let target = query("hover", 2, 3)
+    let absent = hover_result(s.handle(target)?)?
+    assert absent.contents.value.contains("法令名：星灯法")
+    assert absent.contents.value.contains("開いて")
+    assert absent.range.get()?.start.character == 3
+    assert absent.range.get()?.end.character == 6
+    assert hover_result(s.handle(query("hover", 3, 1))?)?.contents.value.contains("この草稿")
+    assert hover_result(s.handle(query("hover", 4, 2))?)?.contents.value.contains("附則")
+    assert s.handle(query("hover", 5, 1))?[0].to_str()?.contains(r#""result":null"#)
+    let excerpt = s.handle(opened("b", "jplaw", "法令名：星灯法\n第一条　灯火。"))?
+    assert warnings_in(excerpt, "b")?.is_empty()
+    let missing = hover_result(s.handle(target)?)?
+    assert missing.contents.value.contains("星灯法") && missing.contents.value.contains("見出しの書式")
+    let _ = s.handle(replace_draft("b", 2, "法令名：星灯法\n第二条　灯火。"))?
+    let found = hover_result(s.handle(target)?)?
+    assert found.contents.value.contains("別の草稿") && found.contents.value.contains("灯火。")
+    let _ = s.handle(opened("c", "jplaw", "法令名：星灯法\n第２条　ろうそく。"))?
+    let multiple = hover_result(s.handle(target)?)?
+    assert multiple.contents.value.contains("2件") && multiple.contents.value.contains("定義へ移動")
+    let list = completions_in(s.handle(line_completion(2, 4))?)?
+    assert list.items.len() == 1
+    assert list.items[0].detail is .Some(detail) && detail.contains("複数")
+    let _ = s.handle(CLOSE)?
+    assert hover_result(s.handle(target)?)?.contents.value.contains("ろうそく。")
+    let _ = s.handle(CLOSE.replace("file:///b", "file:///c"))?
+    assert hover_result(s.handle(target)?)?.contents.value == absent.contents.value
+}
+
+test "US hover guides a reader to a missing title and never suggests an unrelated authority" {
+    let s = server()
+    let _ = s.handle(INIT.replace(r#""capabilities""#, r#""locale":"ja","capabilities""#))?
+    let _ = s.handle(READY)?
+    let draft = s.handle(opened("a", "uslaw", "§ 101. Local\nSee § 101.\nSee 98 USC § 101.\nSee § 103.\nUCC § 101."))?
+    assert warnings_in(draft, "a")?.is_empty()
+    assert hover_result(s.handle(query("hover", 1, 4))?)?.contents.value.contains("This draft")
+    let target = query("hover", 2, 8)
+    let absent = hover_result(s.handle(target)?)?
+    assert absent.contents.value.contains("Title 98") && absent.contents.value.contains("Open")
+    assert hover_result(s.handle(query("hover", 3, 4))?)?.contents.value.contains("this draft")
+    assert s.handle(query("hover", 4, 4))?[0].to_str()?.contains(r#""result":null"#)
+    let _ = s.handle(opened("b", "uslaw", "Title 98\n§ 100. Other"))?
+    let missing = hover_result(s.handle(target)?)?
+    assert missing.contents.value.contains("Title 98") && missing.contents.value.contains("heading format")
+    let _ = s.handle(replace_draft("b", 2, "Title 98\n§ 101. Remote"))?
+    let answer = hover_result(s.handle(target)?)?
+    assert answer.contents.value.contains("Another open draft") && answer.contents.value.contains("Remote")
+}
+
+test "Untitled Japanese duplicates use Japanese explanations and retain stable machine codes" {
+    let s = server()
+    let _ = s.handle(INIT.replace("{}", r#"{"textDocument":{"publishDiagnostics":{"relatedInformation":true}}}"#))?
+    let _ = s.handle(READY)?
+    let raw = opened("a", "jplaw", "第一条　空。\n第１条　再掲。").replace("file:///a", "untitled:Untitled-1")
+    let notices = s.handle(raw)?
+    let values = std.json.Cursor.new(notices[0]).field("params")?.field("diagnostics")?.decode<Vec<heme.Diagnostic>>()?
+    assert values.len() == 1 && values[0].code == .Some("duplicate-heading")
+    assert values[0].message.contains("1行目") && values[0].message.contains("重複")
+    assert values[0].related_information[0].message.contains("条番号")
+    assert values[0].related_information[0].location.uri == "untitled:Untitled-1"
+}

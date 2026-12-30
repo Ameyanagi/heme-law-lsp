@@ -49,11 +49,12 @@ async function outline(doc, labels) {
   assert.deepEqual(symbols.map(s => doc.getText(s.selectionRange)), labels)
 }
 
-async function diagnostics(doc, code, expected) {
+async function diagnostics(doc, code, expected, ready = () => true) {
   for (let i = 0; i < 100; i++) {
     const items = vscode.languages.getDiagnostics(doc.uri).filter(d => d.source === 'lawls')
     if (items.length === 0 && !code) return
-    if (items.length === 1 && items[0].code === code && (!expected || doc.getText(items[0].range) === expected)) return items[0]
+    if (items.length === 1 && items[0].code === code &&
+        (!expected || doc.getText(items[0].range) === expected) && ready(items[0])) return items[0]
     await new Promise(resolve => setTimeout(resolve, 75))
   }
   assert.fail(`Expected ${code || 'no diagnostics'} for ${doc.fileName}`)
@@ -166,6 +167,7 @@ async function tryExample(language, other) {
   assert.equal(vscode.window.activeTextEditor?.document, source)
   await outline(source, labels)
   await definition(source, citation, target, heading)
+  await hover(source, citation, language === 'jplaw' ? '別の草稿' : 'Another open draft')
   await references(target, heading, source, citation)
   const point = at(source, word).translate(0, 3)
   assert.equal(source.getText(source.getWordRangeAtPosition(point)), word)
@@ -185,6 +187,36 @@ async function tryExample(language, other) {
   }
   await closeUntitled(target)
   assert.equal((await ask('Definition', source, citation)).length, 0)
+  await hover(source, citation, language === 'jplaw' ? '法令名：星灯法' : 'Title 98')
+  await diagnostics(source)
+  await closeUntitled(source)
+}
+
+async function linkedDrafts() {
+  const create = async body => {
+    const doc = await vscode.workspace.openTextDocument({ language: 'jplaw', content: '法令名：星空法\n' + body })
+    await vscode.window.showTextDocument(doc, { preview: false })
+    return doc
+  }
+  const source = await create('第一条　星。\n第二条　空。\n第一条を参照。')
+  const peer = await create('第１条　月。\n第二条　夜。')
+  const notice = await diagnostics(source, 'ambiguous-heading', '第一条')
+  assert.equal(notice.severity, vscode.DiagnosticSeverity.Information)
+  assert.match(notice.message, /2件/)
+  assert.equal(notice.relatedInformation?.length, 1)
+  const link = notice.relatedInformation[0]
+  assert.match(link.message, /別の草稿/)
+  assert.equal(link.location.uri.toString(), peer.uri.toString())
+  assert.equal(peer.getText(link.location.range), '第１条')
+  await hover(source, '第一条', '2件')
+
+  await replace(peer, '第１条', '（夜空）\n第０１条')
+  const moved = await diagnostics(source, 'ambiguous-heading', '第一条',
+    item => item.relatedInformation?.[0]?.location.range.start.line === 2)
+  assert.equal(peer.getText(moved.relatedInformation[0].location.range), '第０１条')
+  await closeUntitled(peer)
+  await diagnostics(source)
+  await hover(source, '第一条', 'この草稿')
   await closeUntitled(source)
 }
 
@@ -228,6 +260,7 @@ async function exampleSuite(first, plain) {
   const initial = settings(plain)
   const languages = first === 'uslaw' ? ['uslaw', 'jplaw'] : ['jplaw', 'uslaw']
   for (const language of languages) await tryExample(language, plain)
+  await linkedDrafts()
   assert.deepEqual(settings(plain), initial, 'example commands must leave plaintext settings unchanged')
   for (const language of languages) await tryLanguagePicker(language)
   const mixed = await open('mixed.txt', 'plaintext')
@@ -244,7 +277,7 @@ async function exampleSuite(first, plain) {
     provider.dispose()
   }
   assert.equal(vscode.workspace.isTrusted, false)
-  console.log('Heme Law passed cold command activation, unsaved drafts, language switching and scoped settings')
+  console.log('Heme Law passed cold commands, unsaved drafts, linked notices, language switching and scoped settings')
 }
 
 exports.run = async function () {
@@ -300,7 +333,9 @@ exports.run = async function () {
 
   await replace(station, 'Title 98', 'Title 99')
   await diagnostics(station, 'ambiguous-heading')
-  await diagnostics(us, 'ambiguous-heading')
+  const conflict = await diagnostics(us, 'ambiguous-heading')
+  assert.match(conflict.message, /1 section number /)
+  assert.equal(conflict.relatedInformation[0].location.uri.toString(), station.uri.toString())
   await replace(station, 'Title 99', 'Title 98')
   await diagnostics(us)
   await diagnostics(station)
@@ -309,8 +344,10 @@ exports.run = async function () {
   await append(jp, '第１２条の２　重複。\n')
   const warning = await diagnostics(jp, 'duplicate-heading')
   assert.equal(warning.severity, vscode.DiagnosticSeverity.Warning)
+  assert.match(warning.message, /重複/)
   assert.equal(jp.getText(warning.range), '第１２条の２')
   assert.equal(warning.relatedInformation?.length, 1)
+  assert.match(warning.relatedInformation[0].message, /条番号/)
   const earlier = warning.relatedInformation[0].location
   assert.equal(earlier.uri.toString(), jp.uri.toString())
   assert.equal(jp.getText(earlier.range), '第十二条の二')

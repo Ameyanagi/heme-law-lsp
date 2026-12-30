@@ -78,12 +78,15 @@ priv struct Repeat {
 
 priv struct Outline {
     uri: str
+    japanese: bool = false
     first: Option<u64> = .None
     scope: str = ""
     entries: Vec<Entry> = []
     headings: Vec<u64> = []
     repeats: Vec<Repeat> = []
-    shared_keys: Set<str> = Set.new<str>()
+    // First heading ordinal for each named main-body number. Ordinals
+    // survive incremental line moves and changes to the citation count.
+    shared_keys: Map<str, u64> = Map.new<str, u64>()
     supplements: Vec<u64> = []
 }
 
@@ -183,8 +186,10 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
         if hit.heading {
             let detail = caption(doc, number, line, hit.end)
             entry.heading = .Some(Heading { label: line[at..hit.end].clone(), detail })
+            if entry.part is .Main && !outline.scope.is_empty() && !outline.shared_keys.contains(entry.key) {
+                outline.shared_keys.insert(entry.key.clone(), outline.headings.len())
+            }
             outline.headings.push(outline.entries.len())
-            if entry.part is .Main && !outline.scope.is_empty() { let _ = outline.shared_keys.insert(entry.key.clone()) }
         }
         outline.entries.push(move entry)
         at = hit.end
@@ -193,7 +198,7 @@ priv fn scan_line(mut outline: Outline, doc: heme.Document, number: u64, line: s
 }
 
 priv fn scan(doc: heme.Document) -> Outline {
-    let outline = Outline { uri: doc.uri().to_owned() }
+    let outline = Outline { uri: doc.uri().to_owned(), japanese: doc.language_id() == "jplaw" }
     if doc.language_id() != "jplaw" && doc.language_id() != "uslaw" { return outline }
     for number in 0..doc.line_count() {
         let .Some(line) = doc.line(number) else { continue }
@@ -259,10 +264,12 @@ priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {
         let line = original.start.line + 1
         problems.push(heme.Diagnostic {
             range, severity: .Warning, source: .Some("lawls"), code: .Some("duplicate-heading")
-            message: "Duplicate heading. The same number appears on line $line."
+            message: if outline.japanese {
+                "条番号が重複しています。同じ区分の${line}行目にもあります。"
+            } else { "Duplicate heading. The same number appears on line $line." }
             related_information: [heme.RelatedInformation {
                 location: heme.Location { uri: outline.uri.clone(), range: original }
-                message: "First heading in this part"
+                message: if outline.japanese { "この区分で最初に使われた同じ条番号" } else { "First heading in this part" }
             }]
         })
     }

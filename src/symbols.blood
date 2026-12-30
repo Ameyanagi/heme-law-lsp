@@ -29,7 +29,7 @@ priv fn supplement_symbol(doc: heme.Document, index: u64, start: u64,
     let stop = supplement_label_end(line, lead)?
     let name = line[lead..stop].clone()
     let date = trim_end(line[spaces(line, stop)..])
-    let detail = if date.is_empty() { "Supplement $index" } else { excerpt(date).to_owned() }
+    let detail = if date.is_empty() { "${index}番目の附則" } else { excerpt(date).to_owned() }
     let enc = doc.encoding()
     let selection = heme.Range {
         start: heme.Position { line: start, character: enc.units(line[..lead]) }

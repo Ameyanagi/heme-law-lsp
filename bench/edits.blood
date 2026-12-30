@@ -18,7 +18,7 @@ priv fn benchmark_draft(jp: bool) -> str {
 }
 
 @derive(Copy)
-priv enum Workload { US, Japanese, InsertLine }
+priv enum Workload { US, Japanese, InsertLine, Linked }
 
 // Heme receives the same versioned ranged edits in both runs. Opening
 // and indexing the initial draft happen before the first timed step.
@@ -27,6 +27,9 @@ priv fn measure_edits(mut b: std.perf.Bencher, workload: Workload,
     let hooks = heme.Handlers<Library> { analyze: .Some(handler) }
     let s = heme.Server.new(move Library {}, move hooks)
     let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#
+    if workload is .Linked {
+        init = init.replace("{}", r#"{"textDocument":{"publishDiagnostics":{"relatedInformation":true}}}"#)
+    }
     let ready = r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#
     let open = r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///draft","languageId":"LANG","version":1,"text":TEXT}}}"#
     let change = r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///draft","version":VERSION},"contentChanges":[{"range":{"start":{"line":2403,"character":0},"end":{"line":2404,"character":0}},"text":TEXT}]}}"#
@@ -42,6 +45,12 @@ priv fn measure_edits(mut b: std.perf.Bencher, workload: Workload,
     let .Ok(_) = try s.handle(init) else { return 0 }
     let .Ok(_) = try s.handle(ready) else { return 0 }
     let .Ok(_) = try s.handle(first) else { return 0 }
+    if workload is .Linked {
+        // Compare two versions of one draft. All 1,200 numbers overlap,
+        // but a body edit moves neither endpoint of the peer's link.
+        let .Ok(both) = try s.handle(first.replace("file:///draft", "file:///other")) else { return 0 }
+        if both.len() != 2 { return 0 }
+    }
     let .Some(doc) = s.documents().get("file:///draft") else { return 0 }
     if doc.line_count() != 4801 || scan(doc).headings.len() != 1200 { return 0 }
     let total = 0u64
@@ -62,3 +71,5 @@ pub fn bench_jp_full(mut b: std.perf.Bencher) -> u64 { measure_edits(mut b, .Jap
 pub fn bench_jp_edits(mut b: std.perf.Bencher) -> u64 { measure_edits(mut b, .Japanese, analyze) }
 pub fn bench_jp_line_full(mut b: std.perf.Bencher) -> u64 { measure_edits(mut b, .InsertLine, rebuild) }
 pub fn bench_jp_line_edits(mut b: std.perf.Bencher) -> u64 { measure_edits(mut b, .InsertLine, analyze) }
+pub fn bench_jp_linked_full(mut b: std.perf.Bencher) -> u64 { measure_edits(mut b, .Linked, rebuild) }
+pub fn bench_jp_linked_edits(mut b: std.perf.Bencher) -> u64 { measure_edits(mut b, .Linked, analyze) }

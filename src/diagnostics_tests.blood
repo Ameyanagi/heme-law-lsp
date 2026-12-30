@@ -57,3 +57,67 @@ test "duplicate article diagnostics link to the first matching heading in the sa
     assert prior.uri == "file:///a"
     assert prior.range.start.line == 2 && prior.range.end.character == 3
 }
+
+test "One notice per draft counts distinct shared sections without needing related information" {
+    let s = server()
+    let _ = s.handle(INIT)?
+    let _ = s.handle(READY)?
+    let _ = s.handle(opened("a", "uslaw", "Title 99\n§ 8. Local\n§ 2. First\n§ 1. Second"))?
+    let opened_peer = s.handle(opened("b", "uslaw", "Title 99\n§1. One\n§2. Two\n§ 3. Three"))?
+    for name in ["a", "b"] {
+        let findings = warnings_in(opened_peer, name)?
+        assert findings.len() == 1
+        assert findings[0].code == .Some("ambiguous-heading")
+        assert findings[0].severity == .Information
+        assert findings[0].message.contains("2 section numbers")
+        assert findings[0].related_information.is_empty()
+        assert findings[0].range.start.line == (if name == "a" { 2 } else { 1 })
+    }
+    let one = s.handle(replace_draft("a", 2, "Title 99\n§ 1. One\n§ 8. Local"))?
+    assert warnings_in(one, "b")?[0].message.contains("1 section number ")
+}
+
+test "One Japanese conflict links to a live peer through moves, edits, close and invalidation" {
+    let s = server()
+    let _ = s.handle(INIT.replace("{}", r#"{"textDocument":{"publishDiagnostics":{"relatedInformation":true}}}"#))?
+    let _ = s.handle(READY)?
+    let header = "法令名：星図法\n"
+    let _ = s.handle(opened("a", "jplaw", "${header}第一条　星。\n第二条　空。\n第１条　重複。\n附則\n第一条　追加。"))?
+    let _ = s.handle(opened("d", "jplaw", "${header}第四条　別の条。"))?
+    let draft = "第一条　星空。\n第二条　月。"
+    let notices = s.handle(opened("b", "jplaw", "$header$draft"))?
+    let a = warnings_in(notices, "a")?
+    assert a.len() == 2 && a[0].code == .Some("duplicate-heading")
+    assert a[0].related_information[0].location.uri == "file:///a"
+    assert a[1].code == .Some("ambiguous-heading") && a[1].severity == .Information
+    assert a[1].message.contains("2件") && a[1].message.contains("定義へ移動")
+    assert a[1].range.start.line == 1
+    assert a[1].related_information.len() == 1
+    let first = a[1].related_information[0]
+    assert first.message.contains("別の草稿")
+    assert first.location.uri == "file:///b" && first.location.range.start.line == 1
+    let b = warnings_in(notices, "b")?
+    assert b.len() == 1 && b[0].related_information[0].location.uri == "file:///a"
+    assert b[0].related_information[0].location.range.start.line == 1
+
+    // An ordinary body edit leaves the link intact. Moving the heading
+    // or widening its spelling republishes just the two linked drafts.
+    assert s.handle(replace_draft("b", 2, "$header$draft".replace("星空", "夜空")))?.len() == 1
+    let captioned = "$header（空）\r\n$draft"
+    let moved = s.handle(replace_draft("b", 3, captioned))?
+    assert moved.len() == 2
+    assert warnings_in(moved, "a")?[1].related_information[0].location.range.start.line == 2
+    let wider = s.handle(replace_draft("b", 4, captioned.replace("第一条", "第０１条")))?
+    assert wider.len() == 2
+    assert warnings_in(wider, "a")?[1].related_information[0].location.range.end.character == 4
+    let reordered = s.handle(replace_draft("b", 5, "${header}第二条　月。\n第一条　星。"))?
+    assert warnings_in(reordered, "a")?[1].related_information[0].location.range.start.line == 2
+    assert warnings_in(reordered, "b")?[0].related_information[0].location.range.start.line == 2
+    let _ = s.handle(opened("c", "jplaw", "${header}第一条　空。"))?
+    let survivor = warnings_in(s.handle(CLOSE)?, "a")?
+    assert survivor[1].message.contains("1件")
+    assert survivor[1].related_information[0].location.uri == "file:///c"
+    let invalid = r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///c","version":2},"contentChanges":[{"range":{"start":{"line":9,"character":0},"end":{"line":9,"character":1}},"text":"?"}]}}"#
+    let alone = warnings_in(s.handle(invalid)?, "a")?
+    assert alone.len() == 1 && alone[0].code == .Some("duplicate-heading")
+}

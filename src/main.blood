@@ -3,6 +3,7 @@ namespace lawls
 priv struct Library {
     files: Map<str, Outline> = Map.new<str, Outline>()
     conflicts: Map<str, Set<str>> = Map.new<str, Set<str>>()
+    notices: Map<str, Notice> = Map.new<str, Notice>()
 }
 
 priv fn selected(library: Library, ctx: heme.Context, pos: heme.Position,
@@ -75,7 +76,7 @@ priv fn references(mut library: Library, ctx: heme.Context, pos: heme.Position,
     .Value(move results)
 }
 
-priv fn heading_text(library: Library, hit: heme.Location) -> Option<str> {
+priv fn heading_text(library: Library, source: str, hit: heme.Location) -> Option<str> {
     let outline = library.files.get_view(hit.uri)?
     let e = entry_at(outline, hit.range.start, .Token)?
     let .Some(h) = e.heading else { return .None }
@@ -84,21 +85,59 @@ priv fn heading_text(library: Library, hit: heme.Location) -> Option<str> {
     } else if outline.scope.starts_with("JP:") {
         "${outline.scope[3..]} "
     } else { "" }
-    if e.part is .Supplement(index) { prefix.push("附則 ($index) ") }
-    .Some("Open draft · $prefix${h.label}\n${h.detail}")
+    if e.part is .Supplement(index) { prefix.push("附則（$index） ") }
+    let origin = if outline.japanese {
+        if hit.uri == source { "この草稿" } else { "別の草稿" }
+    } else {
+        if hit.uri == source { "This draft" } else { "Another open draft" }
+    }
+    .Some("$origin · $prefix${h.label}\n${h.detail}")
+}
+
+// Only parsed references reach here. Drafts may be excerpts, so explain
+// the search boundary on hover without reporting a missing-number problem.
+priv fn unavailable(library: Library, doc: heme.Document, entry: Entry) -> str {
+    let scope = entry_scope(entry)
+    let open = for outline in library.files.values_view() {
+        if outline.scope == scope { break true }
+    } else { false }
+    if doc.language_id() == "jplaw" {
+        if entry.part is .Supplement {
+            return "この附則に一致する条文が見つかりません。参照先の附則と条番号を確認してください。"
+        }
+        let kind = if entry.part is .UnspecifiedSupplement { "附則の条文" } else { "条文" }
+        if scope.is_empty() {
+            return "この草稿に一致する${kind}が見つかりません。別の草稿も調べるには、両方の先頭に同じ「法令名：…」を記入してください。"
+        }
+        if open {
+            return "開いている「${scope[3..]}」の草稿に一致する${kind}が見つかりません。条番号と見出しの書式を確認してください。"
+        }
+        return "「${scope[3..]}」の草稿が開かれていません。「法令名：${scope[3..]}」で始まる草稿を開いてください。"
+    }
+    if scope.is_empty() {
+        return "No matching section in this draft. To search another draft, start both drafts with the same Title N header."
+    }
+    if open {
+        return "No matching section in the open Title ${scope[3..]} drafts. Check the section number and heading format."
+    }
+    "No draft of Title ${scope[3..]} is open. Open a draft starting with “Title ${scope[3..]}”."
 }
 
 priv fn hover(mut library: Library, ctx: heme.Context, pos: heme.Position) -> heme.Answer<heme.Hover> {
     let .Some(entry) = selected(library, ctx, pos, .Token) else { return .Empty }
     let found = candidates(library, ctx.document.uri(), entry)
-    if found.locations.is_empty() { return .Empty }
-    let text = if found.locations.len() == 1 {
-        let .Some(preview) = heading_text(library, found.locations[0]) else { return .Empty }
+    let count = found.locations.len()
+    let text = if count == 0 {
+        unavailable(library, ctx.document, entry)
+    } else if count == 1 {
+        let .Some(preview) = heading_text(library, ctx.document.uri(), found.locations[0]) else { return .Empty }
         preview
     } else if entry.part is .UnspecifiedSupplement {
-        "${found.locations.len()} matching supplementary headings. The citation does not identify a single block."
+        "附則に同じ条番号の見出しが${count}件あります。アウトラインで参照先の附則を確認してください。"
+    } else if ctx.document.language_id() == "jplaw" {
+        "開いている草稿の見出しが${count}件一致しました。「定義へ移動」で候補を確認できます。"
     } else {
-        "${found.locations.len()} matching headings in open drafts. Go to Definition lists all candidates."
+        "$count matching headings in open drafts. Go to Definition lists all candidates."
     }
     .Value(heme.Hover { text, range: .Some(entry.range) })
 }
