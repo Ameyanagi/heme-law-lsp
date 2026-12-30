@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
 const path = require('node:path')
 const vscode = require('vscode')
 
@@ -43,16 +44,16 @@ async function references(doc, fragment, source, expected) {
 }
 
 async function outline(doc, labels) {
-  const symbols = await ask('DocumentSymbol', doc)
+  const symbols = (await ask('DocumentSymbol', doc)) ?? []
   assert.deepEqual(symbols.map(s => s.name), labels)
   assert.deepEqual(symbols.map(s => doc.getText(s.selectionRange)), labels)
 }
 
-async function diagnostics(doc, code) {
+async function diagnostics(doc, code, expected) {
   for (let i = 0; i < 100; i++) {
     const items = vscode.languages.getDiagnostics(doc.uri).filter(d => d.source === 'lawls')
     if (items.length === 0 && !code) return
-    if (items.length === 1 && items[0].code === code) return items[0]
+    if (items.length === 1 && items[0].code === code && (!expected || doc.getText(items[0].range) === expected)) return items[0]
     await new Promise(resolve => setTimeout(resolve, 75))
   }
   assert.fail(`Expected ${code || 'no diagnostics'} for ${doc.fileName}`)
@@ -90,6 +91,162 @@ async function complete(doc, before, after, expected, keep = '') {
   assert.equal(doc.getText(), original.slice(0, -before.length - after.length) + expected + keep)
 }
 
+const examples = {
+  uslaw: {
+    command: 'heme-law.openUSExample', files: ['observatory.uslaw', 'station.uslaw'],
+    citation: '98 U.S.C. § 101', heading: '§ 101', labels: ['§ 101', '§ 102a–2'],
+    word: '§ 102a-2(a)(1)', pair: '(a)', notes: 'notes-us.txt'
+  },
+  jplaw: {
+    command: 'heme-law.openJPExample', files: ['chart.jplaw', 'lantern.jplaw'],
+    citation: '第二条', heading: '第二条', labels: ['第一条', '第十二条の二'],
+    word: '第１２条の２第一項', pair: '「星灯法」', notes: 'notes.txt'
+  }
+}
+
+function settings(doc) {
+  const editor = vscode.workspace.getConfiguration('editor', doc)
+  return {
+    wrap: editor.get('wordWrap'),
+    unicode: editor.get('unicodeHighlight')
+  }
+}
+
+async function closeUntitled(doc) {
+  assert.ok(doc.isUntitled)
+  await vscode.window.showTextDocument(doc, { preview: false })
+  await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor')
+  for (let i = 0; i < 100 && !doc.isClosed; i++) await new Promise(resolve => setTimeout(resolve, 30))
+  assert.ok(doc.isClosed, 'the temporary example must close')
+}
+
+async function checkCommands(extension) {
+  const labels = async file => JSON.parse(await fs.readFile(path.join(extension.extensionPath, file), 'utf8'))
+  const standard = await labels('package.nls.json')
+  const japanese = await labels('package.nls.ja.json')
+  assert.deepEqual(Object.keys(standard).sort(), Object.keys(japanese).sort())
+  const commands = extension.packageJSON.contributes.commands
+  for (const { command } of Object.values(examples)) {
+    const item = commands.find(c => c.command === command)
+    assert.equal(item.category, 'Heme Law')
+    const key = command.replace('heme-law.', 'command.')
+    const label = typeof item.title === 'string' ? item.title : item.title.value
+    assert.ok([standard[key], japanese[key]].includes(label))
+    assert.match(japanese[key], /例を開く/)
+  }
+}
+
+async function jumpToBracket(doc, pair) {
+  const editor = vscode.window.activeTextEditor
+  const start = at(doc, pair)
+  editor.selection = new vscode.Selection(start, start)
+  await vscode.commands.executeCommand('editor.action.jumpToBracket')
+  const end = doc.offsetAt(start) + pair.length
+  for (let i = 0; i < 50; i++) {
+    const cursor = doc.offsetAt(editor.selection.active)
+    if (cursor === end || cursor === end - 1) return
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  assert.fail(`Go to Bracket did not recognize ${pair}`)
+}
+
+async function tryExample(language, other) {
+  const { command, files, citation, heading, labels, word } = examples[language]
+  const texts = await Promise.all(files.map(name => fs.readFile(path.join(process.env.LAWLS_TEST_FILES, name), 'utf8')))
+  const before = new Set(vscode.workspace.textDocuments)
+  await vscode.commands.executeCommand(command, other.uri)
+  const created = vscode.workspace.textDocuments.filter(doc => doc.isUntitled && !before.has(doc))
+  assert.equal(created.length, 2)
+  for (const draft of created) {
+    assert.equal(draft.languageId, language)
+    assert.ok(draft.isDirty)
+  }
+  const [source, target] = texts.map(text => created.find(doc => doc.getText() === text))
+  assert.ok(source && target, 'open exact copies of both packaged samples')
+  assert.equal(vscode.window.activeTextEditor?.document, source)
+  await outline(source, labels)
+  await definition(source, citation, target, heading)
+  await references(target, heading, source, citation)
+  const point = at(source, word).translate(0, 3)
+  assert.equal(source.getText(source.getWordRangeAtPosition(point)), word)
+  await jumpToBracket(source, examples[language].pair)
+  const { wrap, unicode } = settings(source)
+  assert.equal(wrap, 'on')
+  assert.equal(unicode.invisibleCharacters, true)
+  assert.equal(unicode.ambiguousCharacters, true)
+  assert.notEqual(unicode.allowedCharacters['\u200b'], true)
+  if (language === 'jplaw') {
+    assert.equal(unicode.nonBasicASCII, false)
+    assert.equal(unicode.allowedCharacters['　'], true)
+    assert.equal(unicode.allowedLocales.ja, true)
+  } else {
+    assert.equal(unicode.nonBasicASCII, settings(other).unicode.nonBasicASCII)
+    assert.notEqual(unicode.allowedCharacters['　'], true)
+  }
+  await closeUntitled(target)
+  assert.equal((await ask('Definition', source, citation)).length, 0)
+  await closeUntitled(source)
+}
+
+async function tryLanguagePicker(language) {
+  const { notes, labels } = examples[language]
+  const plain = await open(notes, 'plaintext')
+  await outline(plain, [])
+  const text = plain.getText()
+  const draft = await vscode.languages.setTextDocumentLanguage(plain, language)
+  await outline(draft, labels)
+  const restored = await vscode.languages.setTextDocumentLanguage(draft, 'plaintext')
+  await outline(restored, [])
+  assert.equal(restored.getText(), text)
+  assert.equal(await fs.readFile(restored.uri.fsPath, 'utf8'), text)
+
+  const scratch = await vscode.workspace.openTextDocument({ language: 'plaintext', content: text })
+  const typed = await vscode.languages.setTextDocumentLanguage(scratch, language)
+  await vscode.window.showTextDocument(typed, { preview: false })
+  await outline(typed, labels)
+  await append(typed, language === 'jplaw' ? '\n第１条　再掲。' : '\n§ 101. Repeated')
+  await diagnostics(typed, 'duplicate-heading')
+  await closeUntitled(typed)
+}
+
+async function switchModes(doc) {
+  const original = doc.getText()
+  for (const [language, label] of [['uslaw', '§ 31'], ['jplaw', '第一条']]) {
+    doc = await vscode.languages.setTextDocumentLanguage(doc, language)
+    await vscode.window.showTextDocument(doc, { preview: false })
+    await diagnostics(doc, 'duplicate-heading', label)
+    await outline(doc, [label, label])
+  }
+  doc = await vscode.languages.setTextDocumentLanguage(doc, 'plaintext')
+  await diagnostics(doc)
+  await outline(doc, [])
+  assert.equal(doc.getText(), original)
+  if (doc.isUntitled) await closeUntitled(doc)
+}
+
+async function exampleSuite(first, plain) {
+  const initial = settings(plain)
+  const languages = first === 'uslaw' ? ['uslaw', 'jplaw'] : ['jplaw', 'uslaw']
+  for (const language of languages) await tryExample(language, plain)
+  assert.deepEqual(settings(plain), initial, 'example commands must leave plaintext settings unchanged')
+  for (const language of languages) await tryLanguagePicker(language)
+  const mixed = await open('mixed.txt', 'plaintext')
+  await switchModes(mixed)
+  await switchModes(await vscode.workspace.openTextDocument({ language: 'plaintext', content: mixed.getText() }))
+  const provider = vscode.workspace.registerTextDocumentContentProvider('law-test', {
+    provideTextDocumentContent: () => 'Title 99\n§ 101. A virtual document'
+  })
+  try {
+    const virtual = await vscode.workspace.openTextDocument(vscode.Uri.parse('law-test:/local.uslaw'))
+    assert.equal(virtual.languageId, 'uslaw')
+    await outline(virtual, [])
+  } finally {
+    provider.dispose()
+  }
+  assert.equal(vscode.workspace.isTrusted, false)
+  console.log('Heme Law passed cold command activation, unsaved drafts, language switching and scoped settings')
+}
+
 exports.run = async function () {
   assert.equal(vscode.workspace.workspaceFolders?.[0].uri.fsPath, process.env.LAWLS_TEST_FILES)
   assert.equal(vscode.workspace.isTrusted, false, 'exercise the extension in Restricted Mode')
@@ -97,10 +254,14 @@ exports.run = async function () {
   assert.ok(ext, 'the isolated profile must discover Heme Law')
   assert.equal(ext.extensionPath, process.env.LAWLS_TEST_EXTENSION)
   assert.equal(ext.packageJSON.capabilities?.untrustedWorkspaces?.supported, true)
-  assert.deepEqual(ext.packageJSON.activationEvents, ['onLanguage:uslaw', 'onLanguage:jplaw'])
-  await open('notes.txt', 'plaintext')
+  const plain = await open('notes.txt', 'plaintext')
   assert.equal(ext.isActive, false)
   const first = process.env.LAWLS_FIRST_LANGUAGE
+  if (process.env.LAWLS_SUITE === 'examples') {
+    await checkCommands(ext)
+    await exampleSuite(first, plain)
+    return
+  }
   const initial = first === 'uslaw'
     ? await open('observatory.uslaw', first)
     : await open('chart.jplaw', first)

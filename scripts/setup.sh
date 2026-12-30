@@ -11,4 +11,6 @@ diff -u "$saved" package.lock
 blood pkg fetch --frozen
 blood build --frozen --release lawls.main -o heme-law-lsp
 install -Dm755 heme-law-lsp editors/vscode/bin/heme-law-lsp
+install -Dm644 -t editors/vscode/examples \
+  samples/observatory.uslaw samples/station.uslaw samples/chart.jplaw samples/lantern.jplaw
 npm ci --prefix editors/vscode --include=dev --no-audit --no-fund --ignore-scripts

@@ -3,7 +3,8 @@
 Navigate **US Code sections** and **Japanese statute articles** in open
 plain-text drafts. `lawls` is an experimental [Heme](https://github.com/Ameyanagi/heme-lsp)
 language server written in Blood. The included VS Code extension launches
-one local server for `.uslaw` and `.jplaw` files.
+one local server for US Code and Japanese statute drafts, including
+unsaved tabs.
 
 The server reads editor snapshots over standard I/O. It has no filesystem or
 network capability. Hovers show excerpts from your drafts. This tool does
@@ -19,16 +20,43 @@ Run these commands from the repository root.
 ```sh
 scripts/package-vsix.sh
 code --install-extension "$PWD/dist/heme-law-linux-x64.vsix"
-code --new-window samples/*.uslaw samples/*.jplaw
+code --new-window
 ```
 
 The script checks the Blood dependency lock, builds the native server,
 installs the locked client dependencies and creates a local Linux x64 VSIX.
 The build needs network access on a cold cache. The installed extension
-uses its bundled executable and works offline. It only selects local files
-in the two draft languages and supports
+uses its bundled executable and works offline. It supports
 [Restricted Mode](https://code.visualstudio.com/api/extension-guides/workspace-trust).
 Its executable and working directory are fixed inside the extension.
+
+### Start without creating a file
+
+Press **Ctrl+Shift+P** and run **Heme Law: Open US Example** or
+**Heme Law: Open Japanese Example**. In a Japanese interface the commands
+are **米国法典の例を開く** and **日本法令の例を開く**. Each command opens
+two unsaved copies of the bundled fictional drafts. It leaves the
+referring draft active. Keep both tabs open to navigate between them.
+Close the examples before opening another copy of the same material.
+
+To use your own text, create a new tab or open a local file, then press
+**Ctrl+K M** and choose **US Code draft** or **Japanese statute draft**.
+Files ending in `.uslaw` and `.jplaw` select the modes automatically.
+Ordinary `.txt` files stay in their existing mode until you choose one.
+Only `file` and `untitled` documents in these modes are sent to the server.
+The language status in VS Code shows whether Heme Law is active and
+explains its local scope. If startup fails, check **Output → Heme Law**.
+
+Text wraps in both modes. The Japanese mode allows ordinary Japanese
+characters and the full-width space U+3000 in Restricted Mode. Invisible
+and ambiguous character warnings remain enabled. These defaults apply
+only to the drafting modes. The language configurations also define
+citation word boundaries and matching brackets.
+
+### Explore the examples
+
+Use the two example commands above, or open the [sample files](samples/)
+directly. The supplementary example in step 5 is a separate file.
 
 1. In [observatory.uslaw](samples/observatory.uslaw), hover over
    `§ 102a-2(a)(1)` after the planet emoji. Press **F12** on
@@ -182,9 +210,11 @@ Linux and the VS Code CLI for the VSIX test. Set `VSCODE_BIN` to a local Code
 executable or its `bin/code` launcher if `code` is absent from PATH. The test
 installs the VSIX in the disposable profile with the CLI, checks the
 executable against the build and runs it as an installed extension.
-A separate test driver with just a manifest gets the development path. Both runs
-verify automatic activation on a draft and check that the workspace
-remains in Restricted Mode.
+A separate test driver with just a manifest gets the development path.
+Each run uses fresh profiles for command and file activation. Tests
+cover the two unsaved examples, switching languages without a text edit,
+scoped defaults and the exclusion of unrelated documents. The workspace
+stays in Restricted Mode throughout.
 
 ### Using Heme
 

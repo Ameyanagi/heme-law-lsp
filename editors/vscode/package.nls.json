@@ -1,0 +1,11 @@
+{
+  "description": "Navigate US Code sections and Japanese statute articles in open plain-text drafts.",
+  "localOnly": "Heme Law uses a local executable for local files and unsaved drafts.",
+  "command.openUSExample": "Open US Example",
+  "command.openJPExample": "Open Japanese Example",
+  "status.starting": "Heme Law starting",
+  "status.active": "Heme Law active",
+  "status.stopped": "Heme Law stopped",
+  "status.local": "Only open law drafts are analyzed on this computer.",
+  "status.unavailable": "Local analysis is unavailable. Check Heme Law in Output."
+}

@@ -1,7 +1,7 @@
 {
   "name": "heme-law",
   "displayName": "Heme Law",
-  "description": "Navigate US Code sections and Japanese statute articles in open plain-text drafts.",
+  "description": "%description%",
   "version": "0.1.0",
   "publisher": "heme-local",
   "private": true,
@@ -15,17 +15,45 @@
     "vscode": "^1.91.0"
   },
   "main": "./extension.cjs",
-  "activationEvents": ["onLanguage:uslaw", "onLanguage:jplaw"],
+  "activationEvents": [
+    "onLanguage:uslaw",
+    "onLanguage:jplaw",
+    "onCommand:heme-law.openUSExample",
+    "onCommand:heme-law.openJPExample"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": true
     },
     "virtualWorkspaces": {
       "supported": false,
-      "description": "Heme Law uses a local executable and local draft files."
+      "description": "%localOnly%"
     }
   },
   "contributes": {
+    "commands": [
+      {
+        "command": "heme-law.openUSExample",
+        "category": "Heme Law",
+        "title": "%command.openUSExample%"
+      },
+      {
+        "command": "heme-law.openJPExample",
+        "category": "Heme Law",
+        "title": "%command.openJPExample%"
+      }
+    ],
+    "configurationDefaults": {
+      "[uslaw]": {
+        "editor.wordWrap": "on"
+      },
+      "[jplaw]": {
+        "editor.wordWrap": "on",
+        "editor.unicodeHighlight.nonBasicASCII": false,
+        "editor.unicodeHighlight.allowedLocales": { "ja": true },
+        "editor.unicodeHighlight.allowedCharacters": { "\u3000": true }
+      }
+    },
     "languages": [
       {
         "id": "uslaw",
@@ -34,7 +62,8 @@
         ],
         "extensions": [
           ".uslaw"
-        ]
+        ],
+        "configuration": "./uslaw-language-configuration.json"
       },
       {
         "id": "jplaw",
@@ -44,7 +73,8 @@
         ],
         "extensions": [
           ".jplaw"
-        ]
+        ],
+        "configuration": "./jplaw-language-configuration.json"
       }
     ]
   },

@@ -9,6 +9,8 @@ export MESA_SHADER_CACHE_DISABLE=true
 export LAWLS_TEST_FILES="$profile/samples"
 cp -R samples "$LAWLS_TEST_FILES"
 cp samples/chart.jplaw "$LAWLS_TEST_FILES/notes.txt"
+cp samples/observatory.uslaw "$LAWLS_TEST_FILES/notes-us.txt"
+printf '§ 31. Moon\n§ 31. Repeat\n第一条　月。\n第一条　再掲。\n' >"$LAWLS_TEST_FILES/mixed.txt"
 # A terminal launched by VS Code inherits CLI hooks. Keep this test in its
 # own profile, and run the Electron executable so Xvfb lives until exit.
 unset ELECTRON_RUN_AS_NODE VSCODE_IPC_HOOK_CLI VSCODE_PORTABLE
@@ -57,16 +59,24 @@ display=()
 if [[ -z "${DISPLAY:-}" && "$OSTYPE" == linux* ]]; then
   display=(xvfb-run -a)
 fi
-if ! timeout 90s "${display[@]}" "$editor" \
-  --user-data-dir="$profile/user" --extensions-dir="$profile/extensions" \
-  --disable-telemetry --disable-updates --disable-gpu --skip-welcome --skip-release-notes \
-  --extensionDevelopmentPath="$driver" \
-  --extensionTestsPath="$PWD/editors/vscode/test.cjs" \
-  "$LAWLS_TEST_FILES" </dev/null >"$profile/test.log" 2>&1; then
-  tail -80 "$profile/test.log" >&2
-  exit 1
-fi
-grep 'Heme Law passed' "$profile/test.log" || {
-  echo "VS Code exited without the law test result. Check VSCODE_BIN ($editor)." >&2
-  exit 1
-}
+# Separate user data prevents a restored tab from activating the language
+# client before we test each cold start.
+for suite in examples drafts; do
+  export LAWLS_SUITE="$suite"
+  user="$profile/$suite"
+  mkdir -p "$user/User"
+  cp "$profile/user/User/settings.json" "$user/User/settings.json"
+  if ! timeout 90s "${display[@]}" "$editor" \
+    --user-data-dir="$user" --extensions-dir="$profile/extensions" \
+    --disable-telemetry --disable-updates --disable-gpu --skip-welcome --skip-release-notes \
+    --extensionDevelopmentPath="$driver" \
+    --extensionTestsPath="$PWD/editors/vscode/test.cjs" \
+    "$LAWLS_TEST_FILES" </dev/null >"$profile/test.log" 2>&1; then
+    tail -80 "$profile/test.log" >&2
+    exit 1
+  fi
+  grep 'Heme Law passed' "$profile/test.log" || {
+    echo "VS Code exited without the $suite result. Check VSCODE_BIN ($editor)." >&2
+    exit 1
+  }
+done
