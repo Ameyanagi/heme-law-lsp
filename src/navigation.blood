@@ -126,7 +126,7 @@ priv fn matching_prefix(prefix: Prefix, id: str, label: str) -> bool {
 }
 
 priv fn completion(mut library: Library, ctx: heme.Context, pos: heme.Position,
-    _trigger: heme.CompletionTrigger) -> heme.Answer<heme.CompletionList> {
+    _trigger: heme.CompletionTrigger, mut _client: heme.Client) -> heme.Answer<heme.CompletionList> {
     let doc = ctx.document
     let .Some(local) = library.files.get_view(doc.uri()) else { return .Empty }
     let .Some(before) = ctx.line_prefix(pos) else { return .Empty }

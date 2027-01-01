@@ -299,7 +299,7 @@ priv fn duplicates(outline: Outline) -> Vec<heme.Diagnostic> {
         let range = outline.entries[outline.headings[pair.repeated]].range
         let line = original.start.line + 1
         problems.push(heme.Diagnostic {
-            range, severity: .Warning, source: .Some("lawls"), code: .Some("duplicate-heading")
+            range, severity: .Warning, source: .Some("lawls"), code: .Some(.Text("duplicate-heading"))
             message: if outline.japanese {
                 "条番号が重複しています。同じ区分の${line}行目にもあります。"
             } else { "Duplicate heading. The same number appears on line $line." }

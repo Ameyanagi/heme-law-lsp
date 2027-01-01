@@ -21,7 +21,7 @@ not retrieve legislation, verify citations or provide legal advice. All
 
 ## Try it in VS Code
 
-On Linux x64 with glibc, install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26),
+On Linux x64 with glibc, install [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30),
 Clang 16 or later, Git, Node.js 24 with npm and desktop VS Code 1.91 or later.
 Run these commands from the repository root.
 

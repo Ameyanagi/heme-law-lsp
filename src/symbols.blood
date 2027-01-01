@@ -41,7 +41,8 @@ priv fn supplement_symbol(doc: heme.Document, index: u64, start: u64,
     })
 }
 
-priv fn symbols(mut library: Library, ctx: heme.Context) -> heme.Answer<Vec<heme.DocumentSymbol>> {
+priv fn symbols(mut library: Library, ctx: heme.Context,
+    mut _client: heme.Client) -> heme.Answer<Vec<heme.DocumentSymbol>> {
     let doc = ctx.document
     let .Some(outline) = library.files.get_view(doc.uri()) else { return .Empty }
     let results: Vec<heme.DocumentSymbol> = []

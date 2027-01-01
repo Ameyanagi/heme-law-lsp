@@ -55,17 +55,18 @@ priv fn candidates(library: Library, source: str, entry: Entry) -> Resolution {
     found
 }
 
-priv fn definition(mut library: Library, ctx: heme.Context, pos: heme.Position) -> heme.Answer<Vec<heme.Location>> {
+priv fn definition(mut library: Library, ctx: heme.Context, pos: heme.Position,
+    mut _client: heme.Client) -> heme.Answer<heme.GotoResult> {
     let .Some(entry) = selected(library, ctx, pos, .Caret) else { return .Empty }
     let found = candidates(library, ctx.document.uri(), entry)
     if found.locations.is_empty() { return .Empty }
     if entry.part is .UnspecifiedSupplement && found.locations.len() != 1 { return .Empty }
-    .Value(move found.locations)
+    .Value(.Locations(move found.locations))
 }
 
-priv fn references(mut library: Library, ctx: heme.Context, pos: heme.Position,
-    include: bool) -> heme.Answer<Vec<heme.Location>> {
-    let .Some(entry) = selected(library, ctx, pos, .Caret) else { return .Empty }
+priv fn references(mut library: Library, ctx: heme.Context, params: heme.ReferenceParams,
+    mut _client: heme.Client) -> heme.Answer<Vec<heme.Location>> {
+    let .Some(entry) = selected(library, ctx, params.position, .Caret) else { return .Empty }
     let found = candidates(library, ctx.document.uri(), entry)
     if found.locations.is_empty() { return .Empty }
     if entry.part is .UnspecifiedSupplement && found.locations.len() != 1 { return .Empty }
@@ -75,7 +76,7 @@ priv fn references(mut library: Library, ctx: heme.Context, pos: heme.Position,
         let .Some(outline) = library.files.get_view(uri) else { continue }
         for e in outline.entries {
             if e.key != entry.key { continue }
-            if e.heading.is_some() && !include { continue }
+            if e.heading.is_some() && !params.include_declaration { continue }
             if e.part is .UnspecifiedSupplement {
                 if e.law_number.is_empty() {
                     if found.supplementary_count != 1 { continue }
@@ -146,7 +147,8 @@ priv fn unavailable(library: Library, doc: heme.Document, entry: Entry) -> str {
     "No draft of Title ${scope[3..]} is open. Open a draft starting with “Title ${scope[3..]}”."
 }
 
-priv fn hover(mut library: Library, ctx: heme.Context, pos: heme.Position) -> heme.Answer<heme.Hover> {
+priv fn hover(mut library: Library, ctx: heme.Context, pos: heme.Position,
+    mut _client: heme.Client) -> heme.Answer<heme.Hover> {
     let .Some(entry) = selected(library, ctx, pos, .Token) else { return .Empty }
     let found = candidates(library, ctx.document.uri(), entry)
     let count = found.locations.len()

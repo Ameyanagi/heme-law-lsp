@@ -66,7 +66,7 @@ test "Untitled Japanese duplicates use Japanese explanations and retain stable m
     let published = c.diagnostics(uri).get()?
     assert published.diagnostics.len() == 1
     let issue = published.diagnostics[0]
-    assert issue.code == .Some("duplicate-heading")
+    assert issue.code == .Some(.Text("duplicate-heading"))
     assert issue.message.contains("1行目") && issue.message.contains("重複")
     assert issue.related_information[0].message.contains("条番号")
     assert issue.related_information[0].location.uri == uri

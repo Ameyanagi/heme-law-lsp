@@ -76,7 +76,7 @@ priv fn publish(library: Library, doc: heme.Document, mut client: heme.Client) {
     if library.notices.get_view(doc.uri()) is .Some(notice) {
         let range = outline.entries[outline.headings[notice.first]].range
         let info = heme.Diagnostic {
-            range, severity: .Information, source: .Some("lawls"), code: .Some("ambiguous-heading")
+            range, severity: .Information, source: .Some("lawls"), code: .Some(.Text("ambiguous-heading"))
             message: conflict_message(outline.japanese, notice.count)
         }
         if notice.peer is .Some(peer) {
@@ -117,6 +117,14 @@ priv fn refresh(mut library: Library, workspace: heme.Workspace, scope: str, mut
     }
 }
 
+priv fn update_peer(mut notices: Map<str, Notice>, uri: str, target_uri: str, range: heme.Range) -> bool {
+    let .Some(i) = notices.index_of_str_opt(uri) else { return false }
+    notices.with_value_mut(i, |mut item| {
+        item.peer = .Some(heme.Location { uri: target_uri.clone(), range })
+    })
+    true
+}
+
 // Even when the set of numbers stays fixed, the first matching heading
 // can move or change width. Republish only peers whose actual link moved.
 priv fn publish_edit(mut library: Library, ctx: heme.Context, mut client: heme.Client) {
@@ -132,23 +140,22 @@ priv fn publish_edit(mut library: Library, ctx: heme.Context, mut client: heme.C
         let key = source.entries[source.headings[notice.first]].key
         let .Some(range) = first_range(changed, key) else { continue }
         if range == peer.range { continue }
-        let .Some(i) = library.notices.index_of_str_opt(uri) else { continue }
-        library.notices.with_value_mut(i, |mut item| {
-            item.peer = .Some(heme.Location { uri: doc.uri().to_owned(), range })
-        })
+        if !update_peer(mut library.notices, uri, doc.uri().to_owned(), range) { continue }
         if ctx.workspace.documents.get(uri) is .Some(other) { publish(library, other, mut client) }
     }
 }
 
+priv fn try_reuse(mut files: Map<str, Outline>, old: heme.Document, doc: heme.Document) -> bool {
+    let .Some(i) = files.index_of_str_opt(doc.uri()) else { return false }
+    let valid = false
+    files.with_value_mut(i, |mut index| { valid = reuse(mut index, old, doc) })
+    valid
+}
+
 priv fn analyze(mut library: Library, ctx: heme.Context, mut client: heme.Client) {
-    let doc = ctx.document
-    if ctx.previous is .Some(old) && library.files.index_of_str_opt(doc.uri()) is .Some(i) {
-        let valid = false
-        library.files.with_value_mut(i, |mut index| { valid = reuse(mut index, old, doc) })
-        if valid {
-            publish_edit(mut library, ctx, mut client)
-            return
-        }
+    if ctx.previous is .Some(old) && try_reuse(mut library.files, old, ctx.document) {
+        publish_edit(mut library, ctx, mut client)
+        return
     }
     rebuild(mut library, ctx, mut client)
 }

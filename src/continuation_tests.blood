@@ -64,7 +64,7 @@ test "Relative Japanese act names explain the missing interpretation without sug
         assert !answer.contents.value.contains("法令名：")
         c.open("untitled:別の草稿", "jplaw", "法令名：$name\n第二条　別の草稿。")?
         assert c.definition(uri, position)?.is_none()
-        assert c.references(uri, position, true)?.is_none()
+        assert c.references(uri, position: position, include_declaration: true)?.is_none()
         assert c.completion(uri, position)?.is_none()
         assert c.definition(uri, pos(2, 8))?.is_none()
         c.close("untitled:別の草稿")?
@@ -140,7 +140,7 @@ test "A law number on a supplement cannot select a different supplement even ins
     for line in [2u64, 5] {
         let cursor = pos(line, heme.utf16_len(wrong) + 1)
         assert c.definition(uri, cursor)?.is_none()
-        assert c.references(uri, cursor, true)?.is_none()
+        assert c.references(uri, position: cursor, include_declaration: true)?.is_none()
         assert c.completion(uri, cursor)?.get()?.items.is_empty()
     }
     c.shutdown()?
@@ -158,21 +158,21 @@ test "Dated supplementary citations, lists, suggestions and reverse lookups agre
     let second = pos(2, offset + 5)
     let nested = pos(5, offset)
     for p in [first, nested] {
-        assert c.definition(uri, p)?.get()?[0].range.start.line == 7
+        assert c.definition(uri, p)?.get()?.locations()[0].range.start.line == 7
         assert c.hover(uri, p)?.get()?.contents.value.contains("対象。")
-        assert c.references(uri, p, true)?.get()?.len() == 3
+        assert c.references(uri, position: p, include_declaration: true)?.get()?.len() == 3
         let options = c.completion(uri, p)?.get()?
         assert options.items.len() == 2 && options.items[0].detail == .Some("対象。")
     }
-    assert c.definition(uri, second)?.get()?[0].range.start.line == 8
-    assert c.references(uri, pos(4, 1), true)?.get()?.len() == 1
-    assert c.references(uri, pos(7, 1), true)?.get()?.len() == 3
+    assert c.definition(uri, second)?.get()?.locations()[0].range.start.line == 8
+    assert c.references(uri, position: pos(4, 1), include_declaration: true)?.get()?.len() == 1
+    assert c.references(uri, position: pos(7, 1), include_declaration: true)?.get()?.len() == 3
     c.open("untitled:複製", "jplaw", "法令名：灯台法\n$mark\n第一条　同じ番号の別の草稿。")?
     assert c.definition(uri, first)?.is_none()
-    assert c.references(uri, pos(7, 1), true)?.get()?.len() == 1
+    assert c.references(uri, position: pos(7, 1), include_declaration: true)?.get()?.len() == 1
     assert c.completion(uri, first)?.get()?.items.len() == 1
     c.close("untitled:複製")?
-    assert c.definition(uri, first)?.get()?[0].range.start.line == 7
+    assert c.definition(uri, first)?.get()?.locations()[0].range.start.line == 7
     c.replace(uri, text.replace("$mark　抄", "$other　抄"))?
     assert c.definition(uri, first)?.is_none()
     assert c.completion(uri, first)?.get()?.items.is_empty()
@@ -258,12 +258,12 @@ test "Edits before wrapped lists retarget all providers and never manufacture a 
         c.open(a, lang, "$start$lead$tail")?
         assert c.diagnostics(a).get()?.diagnostics.is_empty()
         assert c.symbols(a)?.get()?.len() == 1
-        assert c.definition(a, query_at)?.get()?[0].uri == b
+        assert c.definition(a, query_at)?.get()?.locations()[0].uri == b
         assert c.hover(a, query_at)?.get()?.contents.value.contains(detail)
         let options = c.completion(a, query_at)?.get()?
         assert options.items[options.items.len() - 1].detail == .Some(detail)
-        assert c.references(b, pos(2, 1), false)?.get()?.len() == 1
-        assert c.references(a, pos(1, 1), false)?.get()?.is_empty()
+        assert c.references(b, position: pos(2, 1), include_declaration: false)?.get()?.len() == 1
+        assert c.references(a, position: pos(1, 1), include_declaration: false)?.get()?.is_empty()
 
         c.replace(a, "$start$forbidden$tail")?
         assert c.diagnostics(a).get()?.diagnostics.is_empty()
@@ -271,16 +271,16 @@ test "Edits before wrapped lists retarget all providers and never manufacture a 
         assert c.definition(a, query_at)?.is_none()
         assert c.hover(a, query_at)?.is_none()
         assert c.completion(a, query_at)?.is_none()
-        assert c.references(a, query_at, true)?.is_none()
-        assert c.references(b, pos(2, 1), false)?.get()?.is_empty()
-        assert c.references(a, pos(1, 1), false)?.get()?.is_empty()
+        assert c.references(a, position: query_at, include_declaration: true)?.is_none()
+        assert c.references(b, position: pos(2, 1), include_declaration: false)?.get()?.is_empty()
+        assert c.references(a, position: pos(1, 1), include_declaration: false)?.get()?.is_empty()
 
         c.replace(a, "$start$local$tail")?
         assert c.diagnostics(a).get()?.diagnostics.is_empty()
         assert c.symbols(a)?.get()?.len() == 1
-        assert c.definition(a, query_at)?.get()?[0].uri == a
+        assert c.definition(a, query_at)?.get()?.locations()[0].uri == a
         assert c.completion(a, query_at)?.get()?.items[0].detail == .Some(own)
-        assert c.references(a, pos(1, 1), false)?.get()?.len() == 1
+        assert c.references(a, position: pos(1, 1), include_declaration: false)?.get()?.len() == 1
         c.replace(a, "$start$lead$tail")?
         c.close(b)?
         assert c.definition(a, query_at)?.is_none()
